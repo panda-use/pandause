@@ -1,0 +1,159 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (e.g. v0.1.0)
+        required: true
+        type: string
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Build macOS binaries
+        run: |
+          VERSION="${TAG#v}"
+          mkdir -p dist/darwin-arm64 dist/darwin-x64 dist/archives
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o dist/darwin-arm64/pandause .
+          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o dist/darwin-x64/pandause .
+          swiftc -O -target arm64-apple-macos14 driver/macos.swift -o dist/darwin-arm64/sg-macos
+          swiftc -O -target x86_64-apple-macos14 driver/macos.swift -o dist/darwin-x64/sg-macos
+          tar -czf "dist/archives/pandause_${VERSION}_darwin_arm64.tar.gz" -C dist/darwin-arm64 pandause sg-macos
+          tar -czf "dist/archives/pandause_${VERSION}_darwin_x64.tar.gz" -C dist/darwin-x64 pandause sg-macos
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-macos
+          path: dist
+
+  build-cross:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Build Linux and Windows binaries
+        run: |
+          VERSION="${TAG#v}"
+          mkdir -p dist/linux-x64 dist/linux-arm64 dist/win32-x64 dist/archives
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o dist/linux-x64/pandause .
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o dist/linux-arm64/pandause .
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o dist/win32-x64/pandause.exe .
+          tar -czf "dist/archives/pandause_${VERSION}_linux_x64.tar.gz" -C dist/linux-x64 pandause
+          tar -czf "dist/archives/pandause_${VERSION}_linux_arm64.tar.gz" -C dist/linux-arm64 pandause
+          (cd dist/win32-x64 && zip -q "../archives/pandause_${VERSION}_win32_x64.zip" pandause.exe)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-cross
+          path: dist
+
+  publish:
+    needs: [build-macos, build-cross]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist/archives && sha256sum * > checksums.txt)
+          gh release create "${TAG}" dist/archives/* --title "${TAG}" --generate-notes
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Publish npm packages
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "${NPM_TOKEN}" ]; then
+            npm config set //registry.npmjs.org/:_authToken "${NPM_TOKEN}"
+          fi
+          VERSION="${TAG#v}"
+          node scripts/pack-npm.mjs --version "${VERSION}" --dist dist --repo "${GITHUB_REPOSITORY}" --update-server-json --publish
+      - name: Publish to MCP Registry
+        continue-on-error: true
+        run: |
+          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar xz mcp-publisher
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish
+      - name: Update Homebrew Tap
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "${HOMEBREW_TAP_TOKEN}" ]; then exit 0; fi
+          VERSION="${TAG#v}"
+          OWNER="${GITHUB_REPOSITORY%/*}"
+          DARWIN_ARM64_SHA=$(awk '/darwin_arm64\.tar\.gz$/ {print $1}' dist/archives/checksums.txt)
+          DARWIN_X64_SHA=$(awk '/darwin_x64\.tar\.gz$/ {print $1}' dist/archives/checksums.txt)
+          LINUX_X64_SHA=$(awk '/linux_x64\.tar\.gz$/ {print $1}' dist/archives/checksums.txt)
+          LINUX_ARM64_SHA=$(awk '/linux_arm64\.tar\.gz$/ {print $1}' dist/archives/checksums.txt)
+          test -n "${DARWIN_ARM64_SHA}" -a -n "${DARWIN_X64_SHA}" -a -n "${LINUX_X64_SHA}" -a -n "${LINUX_ARM64_SHA}"
+          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/${OWNER}/homebrew-tap.git" /tmp/homebrew-tap
+          mkdir -p /tmp/homebrew-tap/Formula
+          cat <<EOF > /tmp/homebrew-tap/Formula/pandause.rb
+          class Pandause < Formula
+            desc "Fast local computer-use and browser-use MCP server"
+            homepage "https://github.com/${GITHUB_REPOSITORY}"
+            version "${VERSION}"
+            license "MIT"
+
+            on_macos do
+              on_arm do
+                url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/pandause_${VERSION}_darwin_arm64.tar.gz"
+                sha256 "${DARWIN_ARM64_SHA}"
+              end
+
+              on_intel do
+                url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/pandause_${VERSION}_darwin_x64.tar.gz"
+                sha256 "${DARWIN_X64_SHA}"
+              end
+            end
+
+            on_linux do
+              on_arm do
+                url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/pandause_${VERSION}_linux_arm64.tar.gz"
+                sha256 "${LINUX_ARM64_SHA}"
+              end
+
+              on_intel do
+                url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/pandause_${VERSION}_linux_x64.tar.gz"
+                sha256 "${LINUX_X64_SHA}"
+              end
+            end
+
+            def install
+              libexec.install "pandause"
+              libexec.install "sg-macos" if OS.mac?
+              bin.install_symlink libexec/"pandause"
+            end
+
+            test do
+              assert_path_exists bin/"pandause"
+            end
+          end
+          EOF
+          cd /tmp/homebrew-tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/pandause.rb
+          git diff --cached --quiet || (git commit -m "pandause ${VERSION}" && git push)

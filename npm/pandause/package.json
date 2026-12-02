@@ -1,0 +1,33 @@
+{
+  "name": "pandause",
+  "version": "0.1.0",
+  "description": "Fast local computer-use and browser-use MCP server with a 3-layer state graph engine.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "bin": {
+    "pandause": "./bin/cli.js"
+  },
+  "mcpName": "io.github.panda-use/pandause",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/panda-use/pandause.git"
+  },
+  "keywords": [
+    "mcp",
+    "computer-use",
+    "browser-use",
+    "automation"
+  ],
+  "files": [
+    "bin/cli.js"
+  ],
+  "optionalDependencies": {
+    "@pandause/darwin-arm64": "0.1.0",
+    "@pandause/darwin-x64": "0.1.0",
+    "@pandause/linux-x64": "0.1.0",
+    "@pandause/linux-arm64": "0.1.0",
+    "@pandause/win32-x64": "0.1.0"
+  }
+}

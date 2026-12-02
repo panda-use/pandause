@@ -1,0 +1,57 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.panda-use/pandause",
+  "title": "Pandause",
+  "description": "Fast local computer-use and browser-use MCP server with a 3-layer state graph engine.",
+  "version": "0.1.0",
+  "repository": {
+    "url": "https://github.com/panda-use/pandause",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "pandause",
+      "version": "0.1.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "BASETEN_API_KEY",
+          "description": "Baseten API key for default Layer 2 Bison decision model.",
+          "isRequired": false,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "GEMINI_API_KEY",
+          "description": "Google Gemini API key for Layer 2 decision model and visual UI parser.",
+          "isRequired": false,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "GOOGLE_API_KEY",
+          "description": "Alternate Google API key for Gemini Layer 2 provider.",
+          "isRequired": false,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "OPENAI_API_KEY",
+          "description": "OpenAI API key for Layer 2 decision model.",
+          "isRequired": false,
+          "isSecret": true,
+          "format": "string"
+        }
+      ]
+    }
+  ],
+  "icons": [
+    {
+      "src": "https://raw.githubusercontent.com/panda-use/pandause/main/assets/pandause-icon.png",
+      "mimeType": "image/png"
+    }
+  ]
+}

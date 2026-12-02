@@ -1,0 +1,5 @@
+stategraph-mcp
+sg-macos
+*.db
+*.db-wal
+*.db-shm
