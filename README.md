@@ -1,5 +1,7 @@
 # stategraph-mcp
 
+<img src="https://raw.githubusercontent.com/panda-use/pandause/main/assets/pandause-icon.png" alt="PandaUse" width="128">
+
 **The fastest computer-use MCP server for browsers, native macOS apps, iPhone Mirroring, and Linux desktops.**
 
 `stategraph-mcp` is a single-binary local MCP server powered by a 3-layer UI state graph engine: **Layer 1** replays proven paths deterministically in milliseconds with **0 LLM calls**, **Layer 2** resolves fuzzy branches and drifted elements via a calibrated System-1 decision model (default: **Baseten Bison**, plus Google & OpenAI providers) with a binary irreversibility safety guard, and **Layer 3** escalates novel screens to the host agent (Codex, Claude, etc.) and immediately compiles every action into a **zero-PII** SQLite state graph.
