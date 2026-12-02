@@ -210,8 +210,8 @@ Single-pass cold evaluation (`stategraph-mcp@e51ec56` vs Browser Use `bcode 0.1.
 
 ### 1-Click Install
 
-- **[Add to Cursor](cursor://anysphere.cursor-deeplink/mcp/install?name=pandause&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInBhbmRhdXNlQGxhdGVzdCJdfQ==)**
-- **[Install in VS Code](https://vscode.dev/redirect/mcp/install?name=pandause&config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22pandause%40latest%22%5D%7D)**
+- **[Add to Cursor](cursor://anysphere.cursor-deeplink/mcp/install?name=pandause&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBwYW5kYXVzZS9wYW5kYXVzZSJdfQ==)**
+- **[Install in VS Code](https://vscode.dev/redirect/mcp/install?name=pandause&config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40pandause%2Fpandause%22%5D%7D)**
 
 ### Standard `mcp.json` (Cursor, Claude Desktop, Windsurf, Antigravity)
 
@@ -220,7 +220,7 @@ Single-pass cold evaluation (`stategraph-mcp@e51ec56` vs Browser Use `bcode 0.1.
   "mcpServers": {
     "pandause": {
       "command": "npx",
-      "args": ["-y", "pandause@latest"],
+      "args": ["-y", "@pandause/pandause"],
       "env": {
         "BASETEN_API_KEY": "your-baseten-api-key"
       }
@@ -236,13 +236,13 @@ Single-pass cold evaluation (`stategraph-mcp@e51ec56` vs Browser Use `bcode 0.1.
 **Claude Code:**
 
 ```bash
-claude mcp add pandause -- npx -y pandause@latest
+claude mcp add pandause -- npx -y @pandause/pandause
 ```
 
 **OpenAI Codex CLI:**
 
 ```bash
-codex mcp add pandause -- npx -y pandause@latest
+codex mcp add pandause -- npx -y @pandause/pandause
 ```
 
 Or add to `~/.codex/config.toml`:
@@ -250,7 +250,7 @@ Or add to `~/.codex/config.toml`:
 ```toml
 [mcp_servers.pandause]
 command = "npx"
-args = ["-y", "pandause@latest"]
+args = ["-y", "@pandause/pandause"]
 env_vars = ["BASETEN_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY"]
 startup_timeout_sec = 30.0
 tool_timeout_sec = 180.0

@@ -3,29 +3,10 @@
 
 const { spawn } = require("node:child_process");
 
-const platforms = {
-  "darwin-arm64": "@pandause/darwin-arm64",
-  "darwin-x64": "@pandause/darwin-x64",
-  "linux-x64": "@pandause/linux-x64",
-  "linux-arm64": "@pandause/linux-arm64",
-  "win32-x64": "@pandause/win32-x64",
-};
-
-const key = `${process.platform}-${process.arch}`;
-const pkg = platforms[key];
-if (!pkg) {
-  process.stderr.write(`pandause: unsupported platform ${key}\n`);
-  process.exit(1);
-}
-
-const ext = process.platform === "win32" ? ".exe" : "";
-let binPath;
-try {
-  binPath = require.resolve(`${pkg}/bin/pandause${ext}`);
-} catch {
-  process.stderr.write(`pandause: missing binary package ${pkg}; reinstall without --omit=optional\n`);
-  process.exit(1);
-}
+const path = require("node:path");
+const platform = `${process.platform}-${process.arch}`;
+const executable = process.platform === "win32" ? "pandause.exe" : "pandause";
+const binPath = path.join(__dirname, "..", "native", platform, executable);
 
 const child = spawn(binPath, process.argv.slice(2), { stdio: "inherit" });
 
