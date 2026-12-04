@@ -8,9 +8,15 @@
 
 ---
 
-## Fastest Across Every Benchmark (700+ Verified Runs)
+## Fastest Across Every Benchmark (800+ Verified Runs)
 
-Across **5 benchmark suites** spanning web apps, live websites, and full Ubuntu desktop applications, `stategraph-mcp` is consistently the **fastest** — both on **Cold Run 1** (empty graph) and on **Warm Repeat** (deterministic Layer 1 replay down to **395 ms** engine time):
+![Pandause Benchmarks: Speed & Cost](./assets/benchmarks-speed-cost.svg)
+
+![Pandause Benchmarks: Accuracy & Efficiency](./assets/benchmarks-accuracy-efficiency.svg)
+
+Full reproducible harnesses, `AUDIT.md` reports, and per-task JSON results live in **[panda-use/benchmarks](https://github.com/panda-use/benchmarks)**.
+
+Across **6 benchmark suites** spanning web apps, live websites, and full Ubuntu desktop applications, `stategraph-mcp` is consistently the **fastest** on both **Cold Run 1** (empty graph) and **Warm Repeat** (deterministic Layer 1 replay down to **395 ms** engine time):
 
 | Benchmark Suite | Baseline Compared | Latency Speedup (`stategraph-mcp`) | Accuracy / Score | LLM & Tool Reduction | Token & Cost Efficiency |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -193,6 +199,8 @@ Single-pass cold evaluation (`stategraph-mcp@e51ec56` vs Browser Use `bcode 0.1.
 ---
 
 ## Architecture: 3-Layer State Graph Engine
+
+![Pandause 3-Layer State Graph Architecture](./assets/architecture.svg)
 
 | Layer | Trigger | Engine | Latency | Cost |
 | :--- | :--- | :--- | :---: | :---: |

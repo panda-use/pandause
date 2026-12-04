@@ -1,0 +1,182 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 460" width="1120" height="460" role="img" aria-label="Pandause Accuracy and Efficiency Multipliers">
+  <defs>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif; }
+      .mono { font-family: ui-monospace, 'SF Mono', Menlo, monospace; }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="1118" height="458" rx="16" fill="#FFFFFF" stroke="#E5E5EA" stroke-width="1.5" />
+
+  <rect x="28" y="24" width="5" height="42" rx="2.5" fill="#EC592A" />
+  <text x="44" y="43" class="sans" font-size="20" font-weight="700" fill="#1D1D1F" letter-spacing="-0.02em">Accuracy &amp; Efficiency Multipliers</text>
+  <text x="44" y="64" class="sans" font-size="12.5" font-weight="400" fill="#6E6E73">Higher accuracy on web &amp; desktop suites with 2.6x to 14.1x fewer tool calls, screenshots, and LLM turns</text>
+
+  <line x1="28" y1="82" x2="1092" y2="82" stroke="#E5E5EA" stroke-width="1" />
+
+  <rect x="28" y="96" width="522" height="340" rx="12" fill="#FBFBFC" stroke="#E5E5EA" stroke-width="1.25" />
+  <text x="44" y="121" class="sans" font-size="13.5" font-weight="700" fill="#1D1D1F">Pass Rate / Score</text>
+  <circle cx="384" cy="117" r="4" fill="#EC592A" />
+  <text x="394" y="121" class="sans" font-size="10.5" font-weight="600" fill="#1D1D1F">Pandause</text>
+  <circle cx="464" cy="117" r="4" fill="#94A3B8" />
+  <circle cx="474" cy="117" r="4" fill="#CBD5E1" />
+  <text x="484" y="121" class="sans" font-size="10.5" font-weight="500" fill="#6E6E73">Baselines</text>
+  <line x1="44" y1="133" x2="534" y2="133" stroke="#E5E5EA" stroke-width="1" />
+
+  <g transform="translate(44, 140)">
+    <text x="0" y="16" class="sans" font-size="11.5" font-weight="600" fill="#1D1D1F">Cua Driver Bench</text>
+    <text x="0" y="30" class="sans" font-size="10" font-weight="400" fill="#6E6E73">macOS Warm</text>
+    <rect x="158" y="13" width="174" height="10" rx="3.5" fill="#F1F1F5" />
+    <rect x="158" y="13" width="174" height="10" rx="3.5" fill="#EC592A" />
+    <text x="490" y="16" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#EC592A">100%</text>
+    <text x="490" y="30" text-anchor="end" class="sans" font-size="10" font-weight="500" fill="#6E6E73">6/6 Pure L1</text>
+    <line x1="0" y1="40" x2="490" y2="40" stroke="#EFEFF4" stroke-width="1" />
+  </g>
+
+  <g transform="translate(44, 181)">
+    <text x="0" y="16" class="sans" font-size="11.5" font-weight="600" fill="#1D1D1F">Cua Driver Bench</text>
+    <text x="0" y="30" class="sans" font-size="10" font-weight="400" fill="#6E6E73">Linux Cold &amp; Warm</text>
+    <rect x="158" y="13" width="174" height="10" rx="3.5" fill="#F1F1F5" />
+    <rect x="158" y="13" width="174" height="10" rx="3.5" fill="#EC592A" />
+    <text x="490" y="16" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#EC592A">100%</text>
+    <text x="490" y="30" text-anchor="end" class="sans" font-size="10" font-weight="500" fill="#6E6E73">7/7</text>
+    <line x1="0" y1="40" x2="490" y2="40" stroke="#EFEFF4" stroke-width="1" />
+  </g>
+
+  <g transform="translate(44, 222)">
+    <text x="0" y="16" class="sans" font-size="11.5" font-weight="600" fill="#1D1D1F">OSWorld-Verified</text>
+    <text x="0" y="30" class="sans" font-size="10" font-weight="400" fill="#6E6E73">Ubuntu Warm</text>
+    <rect x="158" y="13" width="174" height="10" rx="3.5" fill="#F1F1F5" />
+    <rect x="158" y="13" width="174" height="10" rx="3.5" fill="#EC592A" />
+    <text x="490" y="16" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#EC592A">100%</text>
+    <text x="490" y="30" text-anchor="end" class="sans" font-size="10" font-weight="500" fill="#6E6E73">8/8 matched</text>
+    <line x1="0" y1="40" x2="490" y2="40" stroke="#EFEFF4" stroke-width="1" />
+  </g>
+
+  <g transform="translate(44, 263)">
+    <text x="0" y="16" class="sans" font-size="11.5" font-weight="600" fill="#1D1D1F">Live-Web Suite</text>
+    <text x="0" y="30" class="sans" font-size="10" font-weight="400" fill="#6E6E73">45 runs</text>
+    <rect x="158" y="8" width="174" height="5" rx="2" fill="#F1F1F5" />
+    <rect x="158" y="8" width="174" height="5" rx="2" fill="#EC592A" />
+    <rect x="158" y="16" width="174" height="5" rx="2" fill="#F1F1F5" />
+    <rect x="158" y="16" width="162.3" height="5" rx="2" fill="#94A3B8" />
+    <rect x="158" y="24" width="174" height="5" rx="2" fill="#F1F1F5" />
+    <rect x="158" y="24" width="139.2" height="5" rx="2" fill="#CBD5E1" />
+    <text x="490" y="16" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#EC592A">100%</text>
+    <text x="490" y="30" text-anchor="end" class="mono" font-size="9.5" font-weight="500" fill="#6E6E73">vs 93.3% CDT / 80.0% PW</text>
+    <line x1="0" y1="40" x2="490" y2="40" stroke="#EFEFF4" stroke-width="1" />
+  </g>
+
+  <g transform="translate(44, 304)">
+    <text x="0" y="16" class="sans" font-size="11.5" font-weight="600" fill="#1D1D1F">WebArena-Verified</text>
+    <text x="0" y="30" class="sans" font-size="10" font-weight="400" fill="#6E6E73">90 runs</text>
+    <rect x="158" y="8" width="174" height="5" rx="2" fill="#F1F1F5" />
+    <rect x="158" y="8" width="162.3" height="5" rx="2" fill="#EC592A" />
+    <rect x="158" y="16" width="174" height="5" rx="2" fill="#F1F1F5" />
+    <rect x="158" y="16" width="144.9" height="5" rx="2" fill="#94A3B8" />
+    <rect x="158" y="24" width="174" height="5" rx="2" fill="#F1F1F5" />
+    <rect x="158" y="24" width="133.5" height="5" rx="2" fill="#CBD5E1" />
+    <text x="490" y="16" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#EC592A">93.3%</text>
+    <text x="490" y="30" text-anchor="end" class="mono" font-size="9.5" font-weight="500" fill="#6E6E73">vs 83.3% CDT / 76.7% PW</text>
+    <line x1="0" y1="40" x2="490" y2="40" stroke="#EFEFF4" stroke-width="1" />
+  </g>
+
+  <g transform="translate(44, 345)">
+    <text x="0" y="16" class="sans" font-size="11.5" font-weight="600" fill="#1D1D1F">MiniWoB++</text>
+    <text x="0" y="30" class="sans" font-size="10" font-weight="400" fill="#6E6E73">300 runs</text>
+    <rect x="158" y="10" width="174" height="6" rx="2.5" fill="#F1F1F5" />
+    <rect x="158" y="10" width="174" height="6" rx="2.5" fill="#EC592A" />
+    <rect x="158" y="20" width="174" height="6" rx="2.5" fill="#F1F1F5" />
+    <rect x="158" y="20" width="160.1" height="6" rx="2.5" fill="#F49A7C" />
+    <text x="490" y="16" text-anchor="end" class="mono" font-size="10.5" font-weight="700" fill="#EC592A">100% cold / 92.0% all</text>
+    <text x="490" y="30" text-anchor="end" class="sans" font-size="10" font-weight="500" fill="#6E6E73">54/80 warm Pure L1</text>
+    <line x1="0" y1="40" x2="490" y2="40" stroke="#EFEFF4" stroke-width="1" />
+  </g>
+
+  <g transform="translate(44, 386)">
+    <text x="0" y="16" class="sans" font-size="11.5" font-weight="600" fill="#1D1D1F">BU Bench V2.1</text>
+    <text x="0" y="30" class="sans" font-size="10" font-weight="400" fill="#6E6E73">150 runs · +5.23 vs bcode</text>
+    <rect x="158" y="8" width="174" height="5" rx="2" fill="#F1F1F5" />
+    <rect x="158" y="8" width="152.5" height="5" rx="2" fill="#EC592A" />
+    <rect x="158" y="16" width="174" height="5" rx="2" fill="#F1F1F5" />
+    <rect x="158" y="16" width="129.3" height="5" rx="2" fill="#94A3B8" />
+    <rect x="158" y="24" width="174" height="5" rx="2" fill="#F1F1F5" />
+    <rect x="158" y="24" width="128.8" height="5" rx="2" fill="#CBD5E1" />
+    <text x="490" y="16" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#EC592A">26.3 (#1)</text>
+    <text x="490" y="30" text-anchor="end" class="mono" font-size="9.5" font-weight="500" fill="#6E6E73">vs 22.3 PW / 22.2 CDT</text>
+  </g>
+
+  <rect x="570" y="96" width="522" height="340" rx="12" fill="#FBFBFC" stroke="#E5E5EA" stroke-width="1.25" />
+  <text x="586" y="121" class="sans" font-size="13.5" font-weight="700" fill="#1D1D1F">Efficiency Gains vs. Baselines</text>
+  <text x="1076" y="121" text-anchor="end" class="sans" font-size="10.5" font-weight="500" fill="#6E6E73">Reduction multiplier (higher is better)</text>
+  <line x1="586" y1="133" x2="1076" y2="133" stroke="#E5E5EA" stroke-width="1" />
+
+  <g transform="translate(586, 140)">
+    <text x="0" y="16" class="sans" font-size="11.5" font-weight="600" fill="#1D1D1F">Fewer tool calls</text>
+    <text x="0" y="30" class="sans" font-size="9.8" font-weight="400" fill="#6E6E73">Cua Driver macOS Warm: 1.0 vs 14.1</text>
+    <rect x="234" y="12" width="186" height="13" rx="4" fill="#F1F1F5" />
+    <rect x="234" y="12" width="186" height="13" rx="4" fill="#EC592A" />
+    <rect x="430" y="7" width="60" height="24" rx="6" fill="#FFF3EE" stroke="#FBD5C5" stroke-width="1" />
+    <text x="460" y="23" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#EC592A">14.1x</text>
+    <line x1="0" y1="40" x2="490" y2="40" stroke="#EFEFF4" stroke-width="1" />
+  </g>
+
+  <g transform="translate(586, 181)">
+    <text x="0" y="16" class="sans" font-size="11.5" font-weight="600" fill="#1D1D1F">Lower cached cost</text>
+    <text x="0" y="30" class="sans" font-size="9.8" font-weight="400" fill="#6E6E73">Cua Driver macOS Warm: $0.036 vs $0.309</text>
+    <rect x="234" y="12" width="186" height="13" rx="4" fill="#F1F1F5" />
+    <rect x="234" y="12" width="113.4" height="13" rx="4" fill="#EC592A" />
+    <rect x="430" y="7" width="60" height="24" rx="6" fill="#FFF3EE" stroke="#FBD5C5" stroke-width="1" />
+    <text x="460" y="23" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#EC592A">8.6x</text>
+    <line x1="0" y1="40" x2="490" y2="40" stroke="#EFEFF4" stroke-width="1" />
+  </g>
+
+  <g transform="translate(586, 222)">
+    <text x="0" y="16" class="sans" font-size="11.5" font-weight="600" fill="#1D1D1F">Fewer screenshots</text>
+    <text x="0" y="30" class="sans" font-size="9.8" font-weight="400" fill="#6E6E73">BU Bench V2.1 vs bcode: 16.8 vs 126.1</text>
+    <rect x="234" y="12" width="186" height="13" rx="4" fill="#F1F1F5" />
+    <rect x="234" y="12" width="98.9" height="13" rx="4" fill="#EC592A" />
+    <rect x="430" y="7" width="60" height="24" rx="6" fill="#FFF3EE" stroke="#FBD5C5" stroke-width="1" />
+    <text x="460" y="23" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#EC592A">7.5x</text>
+    <line x1="0" y1="40" x2="490" y2="40" stroke="#EFEFF4" stroke-width="1" />
+  </g>
+
+  <g transform="translate(586, 263)">
+    <text x="0" y="16" class="sans" font-size="11.5" font-weight="600" fill="#1D1D1F">Fewer tool calls</text>
+    <text x="0" y="30" class="sans" font-size="9.8" font-weight="400" fill="#6E6E73">OSWorld Warm vs Claude CUA: 3.4 vs 21.6</text>
+    <rect x="234" y="12" width="186" height="13" rx="4" fill="#F1F1F5" />
+    <rect x="234" y="12" width="84.4" height="13" rx="4" fill="#EC592A" />
+    <rect x="430" y="7" width="60" height="24" rx="6" fill="#FFF3EE" stroke="#FBD5C5" stroke-width="1" />
+    <text x="460" y="23" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#EC592A">6.4x</text>
+    <line x1="0" y1="40" x2="490" y2="40" stroke="#EFEFF4" stroke-width="1" />
+  </g>
+
+  <g transform="translate(586, 304)">
+    <text x="0" y="16" class="sans" font-size="11.5" font-weight="600" fill="#1D1D1F">Fewer LLM calls</text>
+    <text x="0" y="30" class="sans" font-size="9.8" font-weight="400" fill="#6E6E73">MiniWoB++ Pure L1 avg vs PW &amp; CDT</text>
+    <rect x="234" y="12" width="186" height="13" rx="4" fill="#F1F1F5" />
+    <rect x="234" y="12" width="77.8" height="13" rx="4" fill="#EC592A" />
+    <rect x="430" y="7" width="60" height="24" rx="6" fill="#FFF3EE" stroke="#FBD5C5" stroke-width="1" />
+    <text x="460" y="23" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#EC592A">5.9x</text>
+    <line x1="0" y1="40" x2="490" y2="40" stroke="#EFEFF4" stroke-width="1" />
+  </g>
+
+  <g transform="translate(586, 345)">
+    <text x="0" y="16" class="sans" font-size="11.5" font-weight="600" fill="#1D1D1F">Lower cached cost</text>
+    <text x="0" y="30" class="sans" font-size="9.8" font-weight="400" fill="#6E6E73">OSWorld Pure L1 vs Claude CUA</text>
+    <rect x="234" y="12" width="186" height="13" rx="4" fill="#F1F1F5" />
+    <rect x="234" y="12" width="60.7" height="13" rx="4" fill="#EC592A" />
+    <rect x="430" y="7" width="60" height="24" rx="6" fill="#FFF3EE" stroke="#FBD5C5" stroke-width="1" />
+    <text x="460" y="23" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#EC592A">4.6x</text>
+    <line x1="0" y1="40" x2="490" y2="40" stroke="#EFEFF4" stroke-width="1" />
+  </g>
+
+  <g transform="translate(586, 386)">
+    <text x="0" y="16" class="sans" font-size="11.5" font-weight="600" fill="#1D1D1F">Fewer LLM calls</text>
+    <text x="0" y="30" class="sans" font-size="9.8" font-weight="400" fill="#6E6E73">Live-Web &amp; BU Bench vs PW &amp; CDT</text>
+    <rect x="234" y="12" width="186" height="13" rx="4" fill="#F1F1F5" />
+    <rect x="234" y="12" width="35.6" height="13" rx="4" fill="#EC592A" />
+    <rect x="430" y="7" width="60" height="24" rx="6" fill="#FFF3EE" stroke="#FBD5C5" stroke-width="1" />
+    <text x="460" y="23" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#EC592A">2.7x</text>
+  </g>
+</svg>

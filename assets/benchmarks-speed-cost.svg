@@ -1,0 +1,162 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 560" width="1120" height="560" role="img" aria-label="Pandause Speed and Cost Benchmarks across 6 Audited Suites">
+  <defs>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif; }
+      .mono { font-family: ui-monospace, 'SF Mono', Menlo, monospace; }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="1118" height="558" rx="16" fill="#FFFFFF" stroke="#E5E5EA" stroke-width="1.5" />
+
+  <rect x="28" y="24" width="5" height="42" rx="2.5" fill="#EC592A" />
+  <text x="44" y="43" class="sans" font-size="20" font-weight="700" fill="#1D1D1F" letter-spacing="-0.02em">Pandause vs. Computer-Use &amp; Browser-Use Baselines</text>
+  <text x="44" y="64" class="sans" font-size="12.5" font-weight="400" fill="#6E6E73">Measured across 6 audited suites · Pandause highlighted in orange (lower is better)</text>
+
+  <rect x="852" y="30" width="96" height="28" rx="14" fill="#FFF3EE" stroke="#FBD5C5" stroke-width="1.2" />
+  <rect x="864" y="40" width="10" height="8" rx="2.5" fill="#EC592A" />
+  <text x="881" y="48" class="sans" font-size="11.5" font-weight="600" fill="#EC592A">Pandause</text>
+
+  <rect x="956" y="30" width="136" height="28" rx="14" fill="#F5F5F7" stroke="#E5E5EA" stroke-width="1.2" />
+  <rect x="968" y="40" width="8" height="8" rx="2" fill="#94A3B8" />
+  <rect x="978" y="40" width="8" height="8" rx="2" fill="#CBD5E1" />
+  <text x="994" y="48" class="sans" font-size="11.5" font-weight="600" fill="#6E6E73">Baseline Tools</text>
+
+  <line x1="28" y1="82" x2="1092" y2="82" stroke="#E5E5EA" stroke-width="1" />
+
+  <g transform="translate(28, 96)">
+    <rect x="0" y="0" width="344" height="202" rx="12" fill="#FBFBFC" stroke="#E5E5EA" stroke-width="1.2" />
+    <text x="16" y="24" class="sans" font-size="12.5" font-weight="700" fill="#1D1D1F">Cua Driver Bench · macOS</text>
+    <text x="328" y="24" text-anchor="end" class="sans" font-size="10.5" font-weight="500" fill="#6E6E73">Cost / task</text>
+    <line x1="16" y1="35" x2="328" y2="35" stroke="#E5E5EA" stroke-width="1" />
+
+    <text x="16" y="64" class="sans" font-size="11.5" font-weight="600" fill="#1D1D1F">Pandause (Warm Pure L1)</text>
+    <text x="328" y="64" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#EC592A">$0.036</text>
+    <rect x="16" y="72" width="312" height="14" rx="4" fill="#F1F1F5" />
+    <rect x="16" y="72" width="36.4" height="14" rx="4" fill="#EC592A" />
+
+    <text x="16" y="114" class="sans" font-size="11.5" font-weight="500" fill="#6E6E73">cua-driver</text>
+    <text x="328" y="114" text-anchor="end" class="mono" font-size="12" font-weight="600" fill="#6E6E73">$0.309</text>
+    <rect x="16" y="122" width="312" height="14" rx="4" fill="#F1F1F5" />
+    <rect x="16" y="122" width="312" height="14" rx="4" fill="#94A3B8" />
+
+    <rect x="16" y="160" width="312" height="28" rx="7" fill="#FFF3EE" stroke="#FBD5C5" stroke-width="1" />
+    <text x="172" y="178" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#EC592A">8.6x cheaper · 100% SR</text>
+  </g>
+
+  <g transform="translate(388, 96)">
+    <rect x="0" y="0" width="344" height="202" rx="12" fill="#FBFBFC" stroke="#E5E5EA" stroke-width="1.2" />
+    <text x="16" y="24" class="sans" font-size="12.5" font-weight="700" fill="#1D1D1F">Cua Driver Bench · Linux</text>
+    <text x="328" y="24" text-anchor="end" class="sans" font-size="10.5" font-weight="500" fill="#6E6E73">Median Time</text>
+    <line x1="16" y1="35" x2="328" y2="35" stroke="#E5E5EA" stroke-width="1" />
+
+    <text x="16" y="64" class="sans" font-size="11.5" font-weight="600" fill="#1D1D1F">Pandause (Warm)</text>
+    <text x="328" y="64" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#EC592A">19.1s</text>
+    <rect x="16" y="72" width="312" height="14" rx="4" fill="#F1F1F5" />
+    <rect x="16" y="72" width="156.4" height="14" rx="4" fill="#EC592A" />
+
+    <text x="16" y="114" class="sans" font-size="11.5" font-weight="500" fill="#6E6E73">cua-driver</text>
+    <text x="328" y="114" text-anchor="end" class="mono" font-size="12" font-weight="600" fill="#6E6E73">38.1s</text>
+    <rect x="16" y="122" width="312" height="14" rx="4" fill="#F1F1F5" />
+    <rect x="16" y="122" width="312" height="14" rx="4" fill="#94A3B8" />
+
+    <rect x="16" y="160" width="312" height="28" rx="7" fill="#FFF3EE" stroke="#FBD5C5" stroke-width="1" />
+    <text x="172" y="178" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#EC592A">2.0x faster · 4.1x cheaper · 100% SR</text>
+  </g>
+
+  <g transform="translate(748, 96)">
+    <rect x="0" y="0" width="344" height="202" rx="12" fill="#FBFBFC" stroke="#E5E5EA" stroke-width="1.2" />
+    <text x="16" y="24" class="sans" font-size="12.5" font-weight="700" fill="#1D1D1F">OSWorld-Verified · Ubuntu</text>
+    <text x="328" y="24" text-anchor="end" class="sans" font-size="10.5" font-weight="500" fill="#6E6E73">Avg Time</text>
+    <line x1="16" y1="35" x2="328" y2="35" stroke="#E5E5EA" stroke-width="1" />
+
+    <text x="16" y="64" class="sans" font-size="11.5" font-weight="600" fill="#1D1D1F">Pandause (Warm, Opus 5.5)</text>
+    <text x="328" y="64" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#EC592A">27.3s</text>
+    <rect x="16" y="72" width="312" height="14" rx="4" fill="#F1F1F5" />
+    <rect x="16" y="72" width="138.7" height="14" rx="4" fill="#EC592A" />
+
+    <text x="16" y="114" class="sans" font-size="11.5" font-weight="500" fill="#6E6E73">Claude Computer Use</text>
+    <text x="328" y="114" text-anchor="end" class="mono" font-size="12" font-weight="600" fill="#6E6E73">61.4s</text>
+    <rect x="16" y="122" width="312" height="14" rx="4" fill="#F1F1F5" />
+    <rect x="16" y="122" width="312" height="14" rx="4" fill="#94A3B8" />
+
+    <rect x="16" y="160" width="312" height="28" rx="7" fill="#FFF3EE" stroke="#FBD5C5" stroke-width="1" />
+    <text x="172" y="178" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#EC592A">2.25x faster · 4.56x cheaper L1</text>
+  </g>
+
+  <g transform="translate(28, 314)">
+    <rect x="0" y="0" width="344" height="202" rx="12" fill="#FBFBFC" stroke="#E5E5EA" stroke-width="1.2" />
+    <text x="16" y="24" class="sans" font-size="12.5" font-weight="700" fill="#1D1D1F">WebArena-Verified · Shopping Admin</text>
+    <text x="328" y="24" text-anchor="end" class="sans" font-size="10.5" font-weight="500" fill="#6E6E73">Avg Time</text>
+    <line x1="16" y1="35" x2="328" y2="35" stroke="#E5E5EA" stroke-width="1" />
+
+    <text x="16" y="55" class="sans" font-size="11" font-weight="600" fill="#1D1D1F">Pandause (93.3% #1 SR)</text>
+    <text x="328" y="55" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#EC592A">56.1s</text>
+    <rect x="16" y="61" width="312" height="11" rx="3.5" fill="#F1F1F5" />
+    <rect x="16" y="61" width="188.6" height="11" rx="3.5" fill="#EC592A" />
+
+    <text x="16" y="92" class="sans" font-size="11" font-weight="500" fill="#6E6E73">Playwright MCP (76.7%)</text>
+    <text x="328" y="92" text-anchor="end" class="mono" font-size="11.5" font-weight="600" fill="#6E6E73">91.7s</text>
+    <rect x="16" y="98" width="312" height="11" rx="3.5" fill="#F1F1F5" />
+    <rect x="16" y="98" width="308.3" height="11" rx="3.5" fill="#94A3B8" />
+
+    <text x="16" y="129" class="sans" font-size="11" font-weight="500" fill="#6E6E73">Chrome DevTools (83.3%)</text>
+    <text x="328" y="129" text-anchor="end" class="mono" font-size="11.5" font-weight="600" fill="#6E6E73">92.8s</text>
+    <rect x="16" y="135" width="312" height="11" rx="3.5" fill="#F1F1F5" />
+    <rect x="16" y="135" width="312" height="11" rx="3.5" fill="#CBD5E1" />
+
+    <rect x="16" y="160" width="312" height="28" rx="7" fill="#FFF3EE" stroke="#FBD5C5" stroke-width="1" />
+    <text x="172" y="178" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#EC592A">1.63-1.66x faster · 93.3% #1 SR</text>
+  </g>
+
+  <g transform="translate(388, 314)">
+    <rect x="0" y="0" width="344" height="202" rx="12" fill="#FBFBFC" stroke="#E5E5EA" stroke-width="1.2" />
+    <text x="16" y="24" class="sans" font-size="12.5" font-weight="700" fill="#1D1D1F">MiniWoB++ · 300 Runs</text>
+    <text x="328" y="24" text-anchor="end" class="sans" font-size="10.5" font-weight="500" fill="#6E6E73">Avg Wall Time</text>
+    <line x1="16" y1="35" x2="328" y2="35" stroke="#E5E5EA" stroke-width="1" />
+
+    <text x="16" y="55" class="sans" font-size="11" font-weight="600" fill="#1D1D1F">Pandause (Pure L1, 395ms eng)</text>
+    <text x="328" y="55" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#EC592A">6.55s</text>
+    <rect x="16" y="61" width="312" height="11" rx="3.5" fill="#F1F1F5" />
+    <rect x="16" y="61" width="105.5" height="11" rx="3.5" fill="#EC592A" />
+
+    <text x="16" y="92" class="sans" font-size="11" font-weight="500" fill="#6E6E73">Playwright MCP</text>
+    <text x="328" y="92" text-anchor="end" class="mono" font-size="11.5" font-weight="600" fill="#6E6E73">16.80s</text>
+    <rect x="16" y="98" width="312" height="11" rx="3.5" fill="#F1F1F5" />
+    <rect x="16" y="98" width="270.6" height="11" rx="3.5" fill="#94A3B8" />
+
+    <text x="16" y="129" class="sans" font-size="11" font-weight="500" fill="#6E6E73">Chrome DevTools</text>
+    <text x="328" y="129" text-anchor="end" class="mono" font-size="11.5" font-weight="600" fill="#6E6E73">19.37s</text>
+    <rect x="16" y="135" width="312" height="11" rx="3.5" fill="#F1F1F5" />
+    <rect x="16" y="135" width="312" height="11" rx="3.5" fill="#CBD5E1" />
+
+    <rect x="16" y="160" width="312" height="28" rx="7" fill="#FFF3EE" stroke="#FBD5C5" stroke-width="1" />
+    <text x="172" y="178" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#EC592A">2.57-2.96x faster · 395ms engine replay</text>
+  </g>
+
+  <g transform="translate(748, 314)">
+    <rect x="0" y="0" width="344" height="202" rx="12" fill="#FBFBFC" stroke="#E5E5EA" stroke-width="1.2" />
+    <text x="16" y="24" class="sans" font-size="12.5" font-weight="700" fill="#1D1D1F">Live-Web Suite · 5 Domains</text>
+    <text x="328" y="24" text-anchor="end" class="sans" font-size="10.5" font-weight="500" fill="#6E6E73">Avg Time</text>
+    <line x1="16" y1="35" x2="328" y2="35" stroke="#E5E5EA" stroke-width="1" />
+
+    <text x="16" y="55" class="sans" font-size="11" font-weight="600" fill="#1D1D1F">Pandause (100% SR)</text>
+    <text x="328" y="55" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#EC592A">37.6s</text>
+    <rect x="16" y="61" width="312" height="11" rx="3.5" fill="#F1F1F5" />
+    <rect x="16" y="61" width="158.1" height="11" rx="3.5" fill="#EC592A" />
+
+    <text x="16" y="92" class="sans" font-size="11" font-weight="500" fill="#6E6E73">Playwright MCP (80%)</text>
+    <text x="328" y="92" text-anchor="end" class="mono" font-size="11.5" font-weight="600" fill="#6E6E73">62.6s</text>
+    <rect x="16" y="98" width="312" height="11" rx="3.5" fill="#F1F1F5" />
+    <rect x="16" y="98" width="263.2" height="11" rx="3.5" fill="#94A3B8" />
+
+    <text x="16" y="129" class="sans" font-size="11" font-weight="500" fill="#6E6E73">Chrome DevTools (93%)</text>
+    <text x="328" y="129" text-anchor="end" class="mono" font-size="11.5" font-weight="600" fill="#6E6E73">74.2s</text>
+    <rect x="16" y="135" width="312" height="11" rx="3.5" fill="#F1F1F5" />
+    <rect x="16" y="135" width="312" height="11" rx="3.5" fill="#CBD5E1" />
+
+    <rect x="16" y="160" width="312" height="28" rx="7" fill="#FFF3EE" stroke="#FBD5C5" stroke-width="1" />
+    <text x="172" y="178" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#EC592A">1.67-1.98x faster · 100% SR</text>
+  </g>
+
+  <text x="560" y="541" text-anchor="middle" class="sans" font-size="11" font-weight="400" fill="#6E6E73">All metrics include 100% of calling-LLM + Layer 2 decision tokens · Full harnesses &amp; JSON results: <tspan class="mono" font-size="10.5" fill="#1D1D1F">github.com/panda-use/benchmarks</tspan></text>
+</svg>

@@ -54,7 +54,11 @@ fs.rmSync(rootOutDir, { recursive: true, force: true });
 fs.cpSync(path.join(repoRoot, "npm", "pandause"), rootOutDir, { recursive: true });
 fs.chmodSync(path.join(rootOutDir, "bin", "cli.js"), 0o755);
 copyIfExists(licensePath, path.join(rootOutDir, "LICENSE"));
-copyIfExists(readmePath, path.join(rootOutDir, "README.md"));
+if (fs.existsSync(readmePath)) {
+  const rawBase = `https://raw.githubusercontent.com/${opts.repo}/v${opts.version}/assets/`;
+  const readme = fs.readFileSync(readmePath, "utf8").replaceAll("](./assets/", `](${rawBase}`);
+  fs.writeFileSync(path.join(rootOutDir, "README.md"), readme);
+}
 
 for (const platform of ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64", "win32-x64"]) {
   const files = [platform === "win32-x64" ? "pandause.exe" : "pandause"];

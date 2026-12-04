@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 460" width="1120" height="460" role="img" aria-label="Pandause 3-Layer State Graph Architecture">
+  <defs>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif; }
+      .mono { font-family: ui-monospace, 'SF Mono', Menlo, monospace; }
+    </style>
+    <marker id="arrow-dark" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#1D1D1F" />
+    </marker>
+    <marker id="arrow-muted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#94A3B8" />
+    </marker>
+    <marker id="arrow-orange" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#EC592A" />
+    </marker>
+  </defs>
+
+  <rect x="1" y="1" width="1118" height="458" rx="16" fill="#FFFFFF" stroke="#E5E5EA" stroke-width="1.5" />
+
+  <rect x="30" y="25" width="5" height="42" rx="2.5" fill="#EC592A" />
+  <text x="46" y="44" class="sans" font-size="20" font-weight="700" fill="#1D1D1F" letter-spacing="-0.02em">Pandause: 3-Layer State Graph Engine</text>
+  <text x="46" y="65" class="sans" font-size="12.5" font-weight="400" fill="#6E6E73">Local MCP server · Learn once via your agent, replay locally in milliseconds with zero PII</text>
+
+  <rect x="932" y="30" width="158" height="28" rx="14" fill="#FFF3EE" stroke="#FBD5C5" stroke-width="1.2" />
+  <circle cx="949" cy="44" r="3.5" fill="#EC592A" />
+  <text x="960" y="48" class="sans" font-size="11.5" font-weight="600" fill="#EC592A">Local-First · Zero PII</text>
+
+  <line x1="30" y1="84" x2="1090" y2="84" stroke="#E5E5EA" stroke-width="1" />
+
+  <rect x="30" y="102" width="184" height="332" rx="12" fill="#F5F5F7" stroke="#E5E5EA" stroke-width="1.25" />
+  <text x="46" y="123" class="sans" font-size="10" font-weight="700" fill="#6E6E73" letter-spacing="0.08em">INPUT</text>
+  <text x="46" y="143" class="sans" font-size="14.5" font-weight="700" fill="#1D1D1F">Your Agent</text>
+  <text x="46" y="160" class="sans" font-size="11.5" font-weight="500" fill="#6E6E73">MCP Client</text>
+
+  <rect x="46" y="182" width="152" height="38" rx="8" fill="#FFFFFF" stroke="#E5E5EA" stroke-width="1" />
+  <circle cx="62" cy="201" r="3" fill="#1D1D1F" />
+  <text x="74" y="205" class="sans" font-size="12" font-weight="600" fill="#1D1D1F">Cursor</text>
+
+  <rect x="46" y="229" width="152" height="38" rx="8" fill="#FFFFFF" stroke="#E5E5EA" stroke-width="1" />
+  <circle cx="62" cy="248" r="3" fill="#1D1D1F" />
+  <text x="74" y="252" class="sans" font-size="12" font-weight="600" fill="#1D1D1F">Claude Code</text>
+
+  <rect x="46" y="276" width="152" height="38" rx="8" fill="#FFFFFF" stroke="#E5E5EA" stroke-width="1" />
+  <circle cx="62" cy="295" r="3" fill="#1D1D1F" />
+  <text x="74" y="299" class="sans" font-size="12" font-weight="600" fill="#1D1D1F">Codex</text>
+
+  <rect x="46" y="323" width="152" height="38" rx="8" fill="#FFFFFF" stroke="#E5E5EA" stroke-width="1" />
+  <circle cx="62" cy="342" r="3" fill="#1D1D1F" />
+  <text x="74" y="346" class="sans" font-size="12" font-weight="600" fill="#1D1D1F">Antigravity</text>
+
+  <rect x="46" y="370" width="152" height="38" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1" stroke-dasharray="3.5 3" />
+  <circle cx="62" cy="389" r="3" fill="#94A3B8" />
+  <text x="74" y="393" class="sans" font-size="12" font-weight="500" fill="#6E6E73">Any MCP</text>
+
+  <line x1="216" y1="268" x2="288" y2="268" stroke="#1D1D1F" stroke-width="1.75" marker-end="url(#arrow-dark)" />
+  <text x="254" y="252" text-anchor="middle" class="sans" font-size="11" font-weight="600" fill="#1D1D1F">stdio MCP</text>
+  <text x="254" y="285" text-anchor="middle" class="mono" font-size="10.5" font-weight="500" fill="#6E6E73">(6 tools)</text>
+
+  <rect x="294" y="102" width="528" height="332" rx="14" fill="#FFFFFF" stroke="#E5E5EA" stroke-width="1.5" />
+  <text x="312" y="127" class="sans" font-size="14.5" font-weight="700" fill="#1D1D1F">Local Pandause Engine</text>
+  <rect x="614" y="110" width="192" height="25" rx="6" fill="#F5F5F7" stroke="#E5E5EA" stroke-width="1" />
+  <text x="710" y="126.5" text-anchor="middle" class="mono" font-size="10.5" font-weight="500" fill="#1D1D1F">npx -y @pandause/pandause</text>
+
+  <rect x="310" y="146" width="404" height="82" rx="10" fill="#FFF3EE" stroke="#FBD5C5" stroke-width="1.5" />
+  <rect x="312" y="155" width="4" height="64" rx="2" fill="#EC592A" />
+  <rect x="326" y="157" width="54" height="20" rx="5" fill="#EC592A" />
+  <text x="353" y="170.5" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" fill="#FFFFFF">Layer 1</text>
+  <text x="388" y="171" class="sans" font-size="13.5" font-weight="700" fill="#1D1D1F">Deterministic Replay</text>
+  <rect x="612" y="157" width="90" height="20" rx="10" fill="#FFFFFF" stroke="#FBD5C5" stroke-width="1" />
+  <text x="657" y="170.5" text-anchor="middle" class="mono" font-size="10" font-weight="700" fill="#EC592A">~50-400 ms</text>
+  <text x="326" y="195" class="sans" font-size="11" font-weight="500" fill="#1D1D1F">Local SQLite State Graph (<tspan class="mono" font-size="10.5" fill="#6E6E73">~/.stategraph/graph.db</tspan>)</text>
+  <text x="326" y="214" class="mono" font-size="11" font-weight="700" fill="#EC592A">$0 · 0 LLM calls<tspan dx="6" class="sans" font-size="11" font-weight="500" fill="#6E6E73">· Zero PII stored</tspan></text>
+
+  <line x1="406" y1="229" x2="406" y2="246" stroke="#94A3B8" stroke-width="1.5" marker-end="url(#arrow-muted)" />
+  <text x="418" y="243" class="sans" font-size="10" font-weight="500" fill="#6E6E73">cache miss / UI drift</text>
+
+  <rect x="310" y="252" width="404" height="74" rx="10" fill="#FFFFFF" stroke="#E5E5EA" stroke-width="1.5" />
+  <rect x="312" y="260" width="4" height="58" rx="2" fill="#1D1D1F" />
+  <rect x="326" y="262" width="54" height="20" rx="5" fill="#1D1D1F" />
+  <text x="353" y="275.5" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" fill="#FFFFFF">Layer 2</text>
+  <text x="388" y="276" class="sans" font-size="13.5" font-weight="700" fill="#1D1D1F">System-1 Decision</text>
+  <rect x="612" y="262" width="90" height="20" rx="10" fill="#F5F5F7" stroke="#E5E5EA" stroke-width="1" />
+  <text x="657" y="275.5" text-anchor="middle" class="mono" font-size="10" font-weight="700" fill="#1D1D1F">~150-400 ms</text>
+  <text x="326" y="298" class="sans" font-size="11" font-weight="600" fill="#1D1D1F">Baseten Bison · Google Gemini · OpenAI</text>
+  <text x="326" y="315" class="sans" font-size="11" font-weight="400" fill="#6E6E73">Resolves drifted UI, branches &amp; safety check</text>
+
+  <line x1="406" y1="327" x2="406" y2="344" stroke="#94A3B8" stroke-width="1.5" marker-end="url(#arrow-muted)" />
+  <text x="418" y="341" class="sans" font-size="10" font-weight="500" fill="#6E6E73">novel screen</text>
+
+  <rect x="310" y="350" width="404" height="72" rx="10" fill="#F5F5F7" stroke="#1D1D1F" stroke-width="1.25" />
+  <rect x="326" y="361" width="54" height="20" rx="5" fill="#FFFFFF" stroke="#1D1D1F" stroke-width="1.2" />
+  <text x="353" y="374.5" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" fill="#1D1D1F">Layer 3</text>
+  <text x="388" y="375" class="sans" font-size="13.5" font-weight="700" fill="#1D1D1F">Host Agent Escalation</text>
+  <text x="702" y="374.5" text-anchor="end" class="sans" font-size="10" font-weight="600" fill="#6E6E73">Novel screens only</text>
+  <text x="326" y="401" class="sans" font-size="11" font-weight="500" fill="#1D1D1F">Teaches the graph once, then compiles straight back into Layer 1</text>
+
+  <path d="M 714 386 L 756 386 Q 768 386 768 374 L 768 199 Q 768 187 756 187 L 721 187" fill="none" stroke="#EC592A" stroke-width="2" marker-end="url(#arrow-orange)" />
+  <rect x="725" y="267" width="86" height="38" rx="8" fill="#FFF3EE" stroke="#FBD5C5" stroke-width="1.25" />
+  <text x="768" y="283" text-anchor="middle" class="sans" font-size="10" font-weight="600" fill="#EC592A">compiles to</text>
+  <text x="768" y="297" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" fill="#EC592A">Layer 1</text>
+
+  <line x1="824" y1="268" x2="864" y2="268" stroke="#1D1D1F" stroke-width="1.75" marker-end="url(#arrow-dark)" />
+  <text x="846" y="253" text-anchor="middle" class="sans" font-size="10.5" font-weight="600" fill="#6E6E73">actions</text>
+
+  <rect x="870" y="102" width="220" height="332" rx="12" fill="#F5F5F7" stroke="#E5E5EA" stroke-width="1.25" />
+  <text x="884" y="123" class="sans" font-size="10" font-weight="700" fill="#6E6E73" letter-spacing="0.08em">OUTPUT</text>
+  <text x="884" y="143" class="sans" font-size="13.5" font-weight="700" fill="#1D1D1F">Local OS &amp; Browser Drivers</text>
+
+  <rect x="884" y="164" width="192" height="54" rx="9" fill="#FFFFFF" stroke="#E5E5EA" stroke-width="1" />
+  <circle cx="898" cy="184" r="3" fill="#EC592A" />
+  <text x="908" y="188" class="sans" font-size="12" font-weight="700" fill="#1D1D1F">Chrome CDP</text>
+  <text x="895" y="206" class="sans" font-size="10.5" font-weight="400" fill="#6E6E73">managed or attached</text>
+
+  <rect x="884" y="228" width="192" height="54" rx="9" fill="#FFFFFF" stroke="#E5E5EA" stroke-width="1" />
+  <circle cx="898" cy="248" r="3" fill="#EC592A" />
+  <text x="908" y="252" class="sans" font-size="12" font-weight="700" fill="#1D1D1F">Safari</text>
+  <text x="895" y="270" class="sans" font-size="10.5" font-weight="400" fill="#6E6E73">macOS native DOM</text>
+
+  <rect x="884" y="292" width="192" height="54" rx="9" fill="#FFFFFF" stroke="#E5E5EA" stroke-width="1" />
+  <circle cx="898" cy="312" r="3" fill="#EC592A" />
+  <text x="908" y="316" class="sans" font-size="12" font-weight="700" fill="#1D1D1F">macOS AX + 94ms OCR</text>
+  <text x="895" y="334" class="sans" font-size="10" font-weight="400" fill="#6E6E73">native apps &amp; iPhone Mirroring</text>
+
+  <rect x="884" y="356" width="192" height="54" rx="9" fill="#FFFFFF" stroke="#E5E5EA" stroke-width="1" />
+  <circle cx="898" cy="376" r="3" fill="#EC592A" />
+  <text x="908" y="380" class="sans" font-size="12" font-weight="700" fill="#1D1D1F">Linux Desktop</text>
+  <text x="895" y="398" class="sans" font-size="10.5" font-weight="400" fill="#6E6E73">AT-SPI &amp; Cua Driver</text>
+</svg>
