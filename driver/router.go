@@ -24,11 +24,11 @@ func Open(ctx context.Context, target Target) (Driver, error) {
 	if strings.TrimSpace(cmp.Or(os.Getenv("PANDAUSE_CDP_URL"), os.Getenv("STATEGRAPH_CDP_URL"))) != "" && (rawURL != "" || browser != "" || isChrome || isSafari) {
 		return OpenChrome(ctx, rawURL)
 	}
-	pref := strings.ToLower(strings.TrimSpace(os.Getenv("STATEGRAPH_DRIVER")))
-	if browser == "" && rawURL == "" && (pref == "cua" || strings.TrimSpace(os.Getenv("STATEGRAPH_CUA_CMD")) != "") {
+	pref := strings.ToLower(strings.TrimSpace(cmp.Or(os.Getenv("PANDAUSE_DRIVER"), os.Getenv("STATEGRAPH_DRIVER"))))
+	if browser == "" && rawURL == "" && (pref == "cua" || strings.TrimSpace(cmp.Or(os.Getenv("PANDAUSE_CUA_CMD"), os.Getenv("STATEGRAPH_CUA_CMD"))) != "") {
 		return OpenCua(ctx, target.App)
 	}
-	if base := strings.TrimRight(os.Getenv("STATEGRAPH_OSWORLD_URL"), "/"); base != "" && browser == "" {
+	if base := strings.TrimRight(cmp.Or(os.Getenv("PANDAUSE_OSWORLD_URL"), os.Getenv("STATEGRAPH_OSWORLD_URL")), "/"); base != "" && browser == "" {
 		return OpenOSWorld(ctx, base, target.App)
 	}
 	if isChrome {
@@ -38,7 +38,7 @@ func Open(ctx context.Context, target Target) (Driver, error) {
 		return OpenSafari(ctx, rawURL)
 	}
 	if rawURL != "" {
-		if runtime.GOOS == "darwin" && strings.ToLower(strings.TrimSpace(os.Getenv("STATEGRAPH_BROWSER"))) == "safari" {
+		if runtime.GOOS == "darwin" && strings.ToLower(strings.TrimSpace(cmp.Or(os.Getenv("PANDAUSE_BROWSER"), os.Getenv("STATEGRAPH_BROWSER")))) == "safari" {
 			return OpenSafari(ctx, rawURL)
 		}
 		if findChromeBinary() != "" || runtime.GOOS != "darwin" {

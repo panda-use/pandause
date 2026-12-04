@@ -107,8 +107,8 @@ type chromeCDP struct {
 }
 
 func OpenChrome(ctx context.Context, targetURL string) (Driver, error) {
-	fresh := os.Getenv("STATEGRAPH_FRESH") == "1"
-	reuse := !fresh && os.Getenv("STATEGRAPH_REUSE_TAB") != "0"
+	fresh := cmp.Or(os.Getenv("PANDAUSE_FRESH"), os.Getenv("STATEGRAPH_FRESH")) == "1"
+	reuse := !fresh && cmp.Or(os.Getenv("PANDAUSE_REUSE_TAB"), os.Getenv("STATEGRAPH_REUSE_TAB")) != "0"
 	if targetURL == "" && !reuse {
 		targetURL = "about:blank"
 	}
@@ -143,7 +143,7 @@ func (c *chromeCDP) pickReusableTarget(ctx context.Context, targetURL string) (s
 		return "", ""
 	}
 	wantHost := urlHost(targetURL)
-	forceAny := os.Getenv("STATEGRAPH_REUSE_TAB") == "1"
+	forceAny := cmp.Or(os.Getenv("PANDAUSE_REUSE_TAB"), os.Getenv("STATEGRAPH_REUSE_TAB")) == "1"
 	live := make(map[string]bool, len(res.TargetInfos))
 	for _, t := range res.TargetInfos {
 		if t.Type == "page" {
@@ -320,13 +320,13 @@ func (c *chromeCDP) navigate(ctx context.Context, targetURL, curURL string) erro
 }
 
 func extraHeaders() map[string]string {
-	raw := strings.TrimSpace(os.Getenv("STATEGRAPH_EXTRA_HEADERS"))
+	raw := strings.TrimSpace(cmp.Or(os.Getenv("PANDAUSE_EXTRA_HEADERS"), os.Getenv("STATEGRAPH_EXTRA_HEADERS")))
 	if raw == "" {
 		return nil
 	}
 	var out map[string]string
 	if err := json.Unmarshal([]byte(raw), &out); err != nil {
-		slog.Warn("invalid STATEGRAPH_EXTRA_HEADERS", "err", err)
+		slog.Warn("invalid PANDAUSE_EXTRA_HEADERS", "err", err)
 		return nil
 	}
 	return out
@@ -399,7 +399,7 @@ func ensureChromeCDP(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("chrome CDP not reachable at %s", explicit)
 	}
 	home, _ := os.UserHomeDir()
-	stateDir := filepath.Join(home, ".stategraph")
+	stateDir := filepath.Join(home, ".pandause")
 	if base := sharedChromeBase(ctx, stateDir); base != "" {
 		return base, nil
 	}
@@ -436,7 +436,7 @@ func ensureChromeCDP(ctx context.Context) (string, error) {
 	}
 	bin := findChromeBinary()
 	if bin == "" {
-		return "", errors.New("Chrome binary not found; install Google Chrome or set STATEGRAPH_CDP_URL")
+		return "", errors.New("Chrome binary not found; install Google Chrome or set PANDAUSE_CDP_URL")
 	}
 	port := 9222
 	if l, err := net.Listen("tcp", "127.0.0.1:9222"); err == nil {

@@ -22,9 +22,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/wileai/stategraph-mcp/driver"
-	"github.com/wileai/stategraph-mcp/external"
-	"github.com/wileai/stategraph-mcp/graph"
+	"github.com/panda-use/pandause/driver"
+	"github.com/panda-use/pandause/external"
+	"github.com/panda-use/pandause/graph"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -1398,7 +1398,7 @@ func isSafari(browser, app string) bool {
 	if b == "safari" || a == "safari" || a == "com.apple.safari" {
 		return true
 	}
-	return b == "" && strings.EqualFold(strings.TrimSpace(os.Getenv("STATEGRAPH_BROWSER")), "safari")
+	return b == "" && strings.EqualFold(strings.TrimSpace(cmp.Or(os.Getenv("PANDAUSE_BROWSER"), os.Getenv("STATEGRAPH_BROWSER"))), "safari")
 }
 
 func (e *Engine) evictIdleSessions(maxKeep int) {
@@ -3220,7 +3220,7 @@ func SavePNG(p string, png []byte) string {
 var eventMu sync.Mutex
 
 func emitEvent(ev map[string]any) {
-	p := strings.TrimSpace(os.Getenv("STATEGRAPH_EVENTS"))
+	p := strings.TrimSpace(cmp.Or(os.Getenv("PANDAUSE_EVENTS"), os.Getenv("STATEGRAPH_EVENTS")))
 	if p == "" {
 		return
 	}

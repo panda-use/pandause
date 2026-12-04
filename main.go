@@ -10,11 +10,11 @@ import (
 	"syscall"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/wileai/stategraph-mcp/driver"
-	"github.com/wileai/stategraph-mcp/engine"
-	"github.com/wileai/stategraph-mcp/external"
-	"github.com/wileai/stategraph-mcp/graph"
-	"github.com/wileai/stategraph-mcp/mcpserver"
+	"github.com/panda-use/pandause/driver"
+	"github.com/panda-use/pandause/engine"
+	"github.com/panda-use/pandause/external"
+	"github.com/panda-use/pandause/graph"
+	"github.com/panda-use/pandause/mcpserver"
 )
 
 var version = "dev"
@@ -35,7 +35,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	dir := filepath.Join(home, ".stategraph")
+	dir := filepath.Join(home, ".pandause")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}

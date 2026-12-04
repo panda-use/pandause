@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/wileai/stategraph-mcp/driver"
+	"github.com/panda-use/pandause/driver"
 	_ "modernc.org/sqlite"
 )
 

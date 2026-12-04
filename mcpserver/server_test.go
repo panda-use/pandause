@@ -21,10 +21,10 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/wileai/stategraph-mcp/driver"
-	"github.com/wileai/stategraph-mcp/engine"
-	"github.com/wileai/stategraph-mcp/external"
-	"github.com/wileai/stategraph-mcp/graph"
+	"github.com/panda-use/pandause/driver"
+	"github.com/panda-use/pandause/engine"
+	"github.com/panda-use/pandause/external"
+	"github.com/panda-use/pandause/graph"
 )
 
 type fakeApp struct {
@@ -623,7 +623,7 @@ func callJSON(t *testing.T, cs *mcp.ClientSession, name string, args map[string]
 	return callToolJSON[engine.Result](t, cs, name, args)
 }
 
-func TestStateGraphMCPComponent(t *testing.T) {
+func TestPandaUseMCPComponent(t *testing.T) {
 	var deciderCalls atomic.Int32
 	mockGoogle := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		deciderCalls.Add(1)
@@ -671,7 +671,7 @@ func TestStateGraphMCPComponent(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	eventsPath := filepath.Join(tmpDir, "events.jsonl")
-	t.Setenv("STATEGRAPH_EVENTS", eventsPath)
+	t.Setenv("PANDAUSE_EVENTS", eventsPath)
 
 	dbPath := filepath.Join(tmpDir, "graph.db")
 	store, err := graph.Open(dbPath)

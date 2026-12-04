@@ -134,7 +134,7 @@ func OpenSafari(ctx context.Context, targetURL string) (Driver, error) {
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	reuse := os.Getenv("STATEGRAPH_FRESH") != "1" && os.Getenv("STATEGRAPH_REUSE_TAB") != "0"
+	reuse := cmp.Or(os.Getenv("PANDAUSE_FRESH"), os.Getenv("STATEGRAPH_FRESH")) != "1" && cmp.Or(os.Getenv("PANDAUSE_REUSE_TAB"), os.Getenv("STATEGRAPH_REUSE_TAB")) != "0"
 	safariMu.Lock()
 	for reuse && len(safariPool) > 0 {
 		s := safariPool[len(safariPool)-1]

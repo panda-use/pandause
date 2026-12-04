@@ -15,9 +15,9 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/wileai/stategraph-mcp/driver"
-	"github.com/wileai/stategraph-mcp/engine"
-	"github.com/wileai/stategraph-mcp/graph"
+	"github.com/panda-use/pandause/driver"
+	"github.com/panda-use/pandause/engine"
+	"github.com/panda-use/pandause/graph"
 )
 
 const (
@@ -116,7 +116,7 @@ type graphInfoInput struct {
 }
 
 func New(eng *engine.Engine, store *graph.Store) *mcp.Server {
-	s := mcp.NewServer(&mcp.Implementation{Name: "stategraph-mcp", Version: "1.0.0"}, nil)
+	s := mcp.NewServer(&mcp.Implementation{Name: "pandause", Version: "1.0.0"}, nil)
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "run",

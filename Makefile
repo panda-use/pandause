@@ -1,5 +1,5 @@
 build:
-	go build -o stategraph-mcp .
+	go build -o pandause .
 	swiftc -O driver/macos.swift -o sg-macos
 
 test:

@@ -1,4 +1,4 @@
-module github.com/wileai/stategraph-mcp
+module github.com/panda-use/pandause
 
 go 1.27.3
 

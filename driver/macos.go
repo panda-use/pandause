@@ -74,7 +74,7 @@ func resolveMacHelper() (string, error) {
 			buildErr = err
 			return
 		}
-		dir := filepath.Join(home, ".stategraph")
+		dir := filepath.Join(home, ".pandause")
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			buildErr = err
 			return

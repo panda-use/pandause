@@ -2,6 +2,7 @@ package driver
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -100,10 +101,12 @@ type cuaDriver struct {
 	hovered                 bool
 }
 
-func cuaBackground() bool { return os.Getenv("STATEGRAPH_BACKGROUND") == "1" }
+func cuaBackground() bool {
+	return cmp.Or(os.Getenv("PANDAUSE_BACKGROUND"), os.Getenv("STATEGRAPH_BACKGROUND")) == "1"
+}
 
 func cuaCmd() *exec.Cmd {
-	if fields := strings.Fields(os.Getenv("STATEGRAPH_CUA_CMD")); len(fields) > 0 {
+	if fields := strings.Fields(cmp.Or(os.Getenv("PANDAUSE_CUA_CMD"), os.Getenv("STATEGRAPH_CUA_CMD"))); len(fields) > 0 {
 		return exec.Command(fields[0], fields[1:]...)
 	}
 	if p, err := exec.LookPath("cua-driver"); err == nil {
@@ -122,7 +125,7 @@ func OpenCua(ctx context.Context, app string) (Driver, error) {
 	if cmd == nil {
 		return nil, errors.New("cua-driver not found")
 	}
-	client := mcp.NewClient(&mcp.Implementation{Name: "stategraph-mcp", Version: "1.0.0"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "pandause", Version: "1.0.0"}, nil)
 	session, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
 	if err != nil {
 		return nil, err
