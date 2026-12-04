@@ -16,6 +16,101 @@
   <a href="https://pandause.dev/#enterprise">Enterprise</a>
 </p>
 
+## Quick Start
+
+Pick your agent and plug in **any one** Layer 2 API key (`BASETEN_API_KEY`, `GEMINI_API_KEY` / `GOOGLE_API_KEY`, or `OPENAI_API_KEY`), or omit `env` to run Layer 1 replay + your agent only.
+
+### Cursor, Antigravity & Other MCP (`mcp.json`)
+
+- **Cursor:** `~/.cursor/mcp.json` ([Add to Cursor](cursor://anysphere.cursor-deeplink/mcp/install?name=pandause&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBwYW5kYXVzZS9wYW5kYXVzZSJdLCJlbnYiOnsiQkFTRVRFTl9BUElfS0VZIjoieW91ci1iYXNldGVuLWtleSJ9fQ==))
+- **Antigravity:** `~/.gemini/config/mcp_config.json`
+- **VS Code:** [Install in VS Code](https://vscode.dev/redirect/mcp/install?name=pandause&config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40pandause%2Fpandause%22%5D%7D)
+- **Other MCP:** Claude Desktop, Windsurf, or any MCP client `mcp.json`
+
+```json
+{
+  "mcpServers": {
+    "pandause": {
+      "command": "npx",
+      "args": ["-y", "@pandause/pandause"],
+      "env": {
+        "BASETEN_API_KEY": "your-baseten-key"
+      }
+    }
+  }
+}
+```
+
+### Claude Code
+
+```bash
+claude mcp add pandause -e BASETEN_API_KEY=your-baseten-key -- npx -y @pandause/pandause
+```
+
+### OpenAI Codex
+
+```bash
+codex mcp add pandause --env BASETEN_API_KEY=your-baseten-key -- npx -y @pandause/pandause
+```
+
+<details>
+<summary>Other API keys (Gemini / OpenAI / No key), Codex TOML, Homebrew, build from source & macOS permissions</summary>
+
+#### Swap API key provider
+
+Replace `BASETEN_API_KEY` with any of:
+- **Google Gemini:** `GEMINI_API_KEY` (or `GOOGLE_API_KEY`)
+- **OpenAI:** `OPENAI_API_KEY`
+- **No key (Layer 1 + Layer 3 only):** omit `env` / `-e` / `--env`
+
+```bash
+claude mcp add pandause -e GEMINI_API_KEY=your-gemini-key -- npx -y @pandause/pandause
+claude mcp add pandause -e OPENAI_API_KEY=your-openai-key -- npx -y @pandause/pandause
+claude mcp add pandause -- npx -y @pandause/pandause
+```
+
+```bash
+codex mcp add pandause --env GEMINI_API_KEY=your-gemini-key -- npx -y @pandause/pandause
+codex mcp add pandause --env OPENAI_API_KEY=your-openai-key -- npx -y @pandause/pandause
+codex mcp add pandause -- npx -y @pandause/pandause
+```
+
+#### Codex `~/.codex/config.toml`
+
+```toml
+[mcp_servers.pandause]
+command = "npx"
+args = ["-y", "@pandause/pandause"]
+env_vars = ["BASETEN_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY"]
+startup_timeout_sec = 30.0
+tool_timeout_sec = 180.0
+```
+
+#### Homebrew (macOS / Linux)
+
+```bash
+brew install panda-use/tap/pandause
+```
+
+#### Build from source
+
+Requires Go 1.27+ (plus Xcode Command Line Tools on macOS for `sg-macos`; produces `./pandause` and `sg-macos`):
+
+```bash
+make build
+make test
+```
+
+Point your MCP client at `./pandause` (with `sg-macos` alongside it on macOS for native apps and iPhone Mirroring).
+
+#### macOS Permissions (Native Apps & iPhone Mirroring)
+
+Browser automation (Chrome CDP) works immediately with zero OS permissions. For native macOS apps and **iPhone Mirroring** (`com.apple.ScreenContinuity`), grant **Accessibility** and **Screen & System Audio Recording** in **System Settings → Privacy & Security** to your host app (ChatGPT/Codex, Claude, Cursor, or your terminal) and `sg-macos`.
+
+</details>
+
+---
+
 **PandaUse** (`pandause`) is a single-binary local MCP server powered by a 3-layer UI state graph engine: **Layer 1** replays proven paths deterministically in milliseconds with **0 LLM calls**, **Layer 2** resolves fuzzy branches and drifted elements via a calibrated System-1 decision model (default: **Baseten Bison**, plus Google & OpenAI providers) with a binary irreversibility safety guard, and **Layer 3** escalates novel screens to the host agent (Codex, Claude, etc.) and immediately compiles every action into a **zero-PII** SQLite state graph.
 
 ---
@@ -225,79 +320,6 @@ Single-pass cold evaluation (`pandause@e51ec56` vs Browser Use `bcode 0.1.20`, l
 **Drivers included in one binary:** Chrome CDP (managed or attached), Safari DOM, macOS native Accessibility + ScreenCaptureKit + Apple Vision OCR (including **iPhone Mirroring**), `cua-driver`, and Linux OSWorld AT-SPI.
 
 **Zero-PII storage:** SQLite never stores screenshots, element labels, typed parameter values, bounding boxes, or URL query/path PII: only structural fingerprints, sanitized locators, parameter slot names (`{email}`, `{ride}`), and transition reliability counters.
-
----
-
-## Quick Start
-
-### 1-Click Install
-
-- **[Add to Cursor](cursor://anysphere.cursor-deeplink/mcp/install?name=pandause&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBwYW5kYXVzZS9wYW5kYXVzZSJdfQ==)**
-- **[Install in VS Code](https://vscode.dev/redirect/mcp/install?name=pandause&config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40pandause%2Fpandause%22%5D%7D)**
-
-### Standard `mcp.json` (Cursor, Claude Desktop, Windsurf, Antigravity)
-
-```json
-{
-  "mcpServers": {
-    "pandause": {
-      "command": "npx",
-      "args": ["-y", "@pandause/pandause"],
-      "env": {
-        "BASETEN_API_KEY": "your-baseten-api-key"
-      }
-    }
-  }
-}
-```
-
-> `GEMINI_API_KEY` / `GOOGLE_API_KEY` or `OPENAI_API_KEY` also work out of the box for Layer 2; omit `env` to run Layer 1 + Layer 3 only with zero API keys.
-
-### Claude Code & OpenAI Codex
-
-**Claude Code:**
-
-```bash
-claude mcp add pandause -- npx -y @pandause/pandause
-```
-
-**OpenAI Codex CLI:**
-
-```bash
-codex mcp add pandause -- npx -y @pandause/pandause
-```
-
-Or add to `~/.codex/config.toml`:
-
-```toml
-[mcp_servers.pandause]
-command = "npx"
-args = ["-y", "@pandause/pandause"]
-env_vars = ["BASETEN_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY"]
-startup_timeout_sec = 30.0
-tool_timeout_sec = 180.0
-```
-
-### Homebrew & Build from Source
-
-**Homebrew (macOS / Linux):**
-
-```bash
-brew install panda-use/tap/pandause
-```
-
-**Build from source** (Go 1.27+, plus Xcode Command Line Tools on macOS for `sg-macos`; produces `./pandause` and `sg-macos`):
-
-```bash
-make build
-make test
-```
-
-Point your MCP client at `./pandause` (with `sg-macos` alongside it on macOS for native apps and iPhone Mirroring).
-
-### macOS Permissions (Native Apps & iPhone Mirroring)
-
-Browser automation (Chrome CDP) works immediately with zero OS permissions. For native macOS apps and **iPhone Mirroring** (`com.apple.ScreenContinuity`), grant **Accessibility** and **Screen & System Audio Recording** in **System Settings → Privacy & Security** to your host app (ChatGPT/Codex, Claude, Cursor, or your terminal) and `sg-macos`.
 
 ---
 
