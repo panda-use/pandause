@@ -10,12 +10,18 @@ on:
         description: Release tag (e.g. v0.1.0)
         required: true
         type: string
+      registry_only:
+        description: Publish server.json to the Official MCP Registry only
+        required: false
+        default: false
+        type: boolean
 
 env:
   TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   build-macos:
+    if: ${{ !inputs.registry_only }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -38,6 +44,7 @@ jobs:
           path: dist
 
   build-cross:
+    if: ${{ !inputs.registry_only }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -61,6 +68,7 @@ jobs:
 
   publish:
     needs: [build-macos, build-cross]
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -68,30 +76,40 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
+        if: ${{ !inputs.registry_only }}
         with:
           pattern: dist-*
           path: dist
           merge-multiple: true
       - name: Create GitHub Release
+        if: ${{ !inputs.registry_only }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           (cd dist/archives && sha256sum * > checksums.txt)
           gh release create "${TAG}" dist/archives/* --title "${TAG}" --generate-notes
       - uses: actions/setup-node@v7
+        if: ${{ !inputs.registry_only }}
         with:
           node-version: "24"
       - name: Publish @pandause/pandause
+        if: ${{ !inputs.registry_only }}
         run: |
           VERSION="${TAG#v}"
           node scripts/pack-npm.mjs --version "${VERSION}" --dist dist --repo "${GITHUB_REPOSITORY}" --update-server-json --publish
       - name: Publish to MCP Registry
-        continue-on-error: true
+        continue-on-error: ${{ !inputs.registry_only }}
         run: |
+          VERSION="${TAG#v}"
+          for i in $(seq 1 24); do
+            curl -fsSL "https://registry.npmjs.org/@pandause%2Fpandause/${VERSION}" >/dev/null 2>&1 && break
+            sleep 5
+          done
           curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar xz mcp-publisher
           ./mcp-publisher login github-oidc
           ./mcp-publisher publish
       - name: Update Homebrew Tap
+        if: ${{ !inputs.registry_only }}
         env:
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
