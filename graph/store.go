@@ -33,6 +33,7 @@ type State struct {
 }
 
 type RecipeStep struct {
+	Frame       string  `json:"frame,omitempty"`
 	Masked      bool    `json:"masked,omitempty"`
 	Navigation  string  `json:"navigation,omitempty"`
 	Origin      string  `json:"origin,omitempty"`
@@ -224,7 +225,10 @@ func (s *Store) StateSim(live State, targetID int64) float64 {
 
 func signature(screen driver.Screen) ([]string, string, string) {
 	anchors := Anchors(screen.Elements)
-	dhash := DHash(screen.ImagePNG)
+	dhash := screen.DHash
+	if dhash == "" {
+		dhash = DHash(screen.ImagePNG)
+	}
 	key := strings.Join(anchors, "\n")
 	if len(anchors) == 0 || screen.Canvas {
 		key += "|" + strconv.FormatBool(screen.Canvas) + "|" + dhash

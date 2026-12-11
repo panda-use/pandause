@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/netip"
+	"net/url"
 	"os"
 	"os/exec"
 	"strconv"
@@ -18,6 +20,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"golang.org/x/net/publicsuffix"
 )
 
 //go:embed browser.js
@@ -97,7 +101,21 @@ var (
 	errLocked  = errors.New("no Safari page content; enable Safari > Develop > Allow JavaScript from Apple Events")
 )
 
+func browserSite(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	host := u.Hostname()
+	if _, err := netip.ParseAddr(host); err == nil {
+		return host
+	}
+	site, _ := publicsuffix.EffectiveTLDPlusOne(host)
+	return cmp.Or(site, host)
+}
+
 type safari struct {
+	site     string
 	helper   *exec.Cmd
 	stdin    io.Writer
 	stdout   *bufio.Reader
@@ -109,13 +127,14 @@ type safari struct {
 }
 
 type safariReply struct {
-	Error  string          `json:"error"`
-	Ready  bool            `json:"ready"`
-	OK     bool            `json:"ok"`
-	HasVal bool            `json:"has_val"`
-	Value  json.RawMessage `json:"value"`
-	X      float64         `json:"x"`
-	Y      float64         `json:"y"`
+	CrossFrames bool            `json:"cross_frames"`
+	Error       string          `json:"error"`
+	Ready       bool            `json:"ready"`
+	OK          bool            `json:"ok"`
+	HasVal      bool            `json:"has_val"`
+	Value       json.RawMessage `json:"value"`
+	X           float64         `json:"x"`
+	Y           float64         `json:"y"`
 	Screen
 }
 
@@ -206,6 +225,7 @@ func (s *safari) Observe(ctx context.Context, wantImage bool) (Screen, error) {
 			return Screen{}, ctx.Err()
 		}
 		if err == nil && page.Ready {
+			s.site = browserSite(page.URL)
 			if wantImage {
 				if page.ImagePNG, err = s.Screenshot(ctx); err != nil {
 					slog.Warn("safari screenshot failed", "err", err)
@@ -239,7 +259,7 @@ func (s *safari) Act(ctx context.Context, a Action) error {
 			input = strconv.Itoa(a.DeltaY)
 		}
 	}
-	_, err := s.call(ctx, a.Kind, loc, input, a.ToLocator)
+	_, err := s.call(ctx, a.Kind, loc, input, a.ToLocator, s.site)
 	return err
 }
 

@@ -13,7 +13,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -145,6 +144,7 @@ type batchContinuation struct {
 }
 
 type Result struct {
+	MutStatus           int                `json:"mut_status,omitempty"`
 	Verified            bool               `json:"verified"`
 	Status              string             `json:"status"`
 	SessionID           string             `json:"session_id,omitempty"`
@@ -173,6 +173,7 @@ type Result struct {
 
 type session struct {
 	dismisses []graph.RecipeStep
+	effect    actionEffect
 
 	id, rootApp, app, browser, goal, startURL, pendingSwitchURL, saveScreenshot string
 	params                                                                      map[string]string
@@ -382,7 +383,7 @@ func (e *Engine) observeDriver(ctx context.Context, drv driver.Driver, target dr
 		status = "known"
 	}
 	return Result{
-		Status: status, App: app, StateID: st.ID, StateName: cmp.Or(st.Name, screen.Title), MatchSim: sim,
+		Status: status, MutStatus: screen.MutStatus, App: app, StateID: st.ID, StateName: cmp.Or(st.Name, screen.Title), MatchSim: sim,
 		ElapsedMS: time.Since(t0).Milliseconds(), Keypoints: driver.Render(screen), ImagePNG: screen.ImagePNG,
 	}, nil
 }
@@ -902,7 +903,7 @@ func itemMissReason(screen driver.Screen, step graph.RecipeStep, base string) st
 			if len(labels) >= 8 {
 				return
 			}
-			if strings.Contains(el.Value, "disabled") || !stepMatchesRole(step, el.Role) {
+			if strings.Contains(el.Value, "disabled") || !stepMatchesRole(step, el) {
 				continue
 			}
 			if requireTmpl && !matchesParamTemplate(el, step) {
@@ -1110,7 +1111,10 @@ func (e *Engine) Act(ctx context.Context, req ActRequest) (Result, error) {
 	}
 	if req.Resume && s.replaying && len(s.recipe) > 0 && !slices.ContainsFunc(steps, func(st ActStep) bool { return st.Action == "dialog_dismiss" }) {
 		k := s.resumeFrom
-		if clearedOverlay {
+		observed := k == len(s.recipe) && !slices.ContainsFunc(steps, func(st ActStep) bool {
+			return st.Action != "wait" && st.Action != "observe" && st.Action != "dialog_accept"
+		})
+		if observed || (clearedOverlay && k < len(s.recipe)) {
 			return e.finishReplayAndBatch(ctx, s, k, req.Screenshot, beforeDisabled)
 		}
 		if nextIdx, ok := e.verifiedResumeIndex(s, k, s.recorded[recBefore:]); ok {
@@ -1124,7 +1128,7 @@ func (e *Engine) Act(ctx context.Context, req ActRequest) (Result, error) {
 }
 
 func stepMatchesRecipe(last, cur graph.RecipeStep) bool {
-	if last.Action == "" || last.Action != cur.Action {
+	if last.Action == "" || last.Action != cur.Action || last.Frame != cur.Frame {
 		return false
 	}
 	if cur.ParamSlot != "" {
@@ -1356,7 +1360,6 @@ func (e *Engine) execAgentStep(ctx context.Context, s *session, step ActStep, wa
 		}
 		if n := len(s.recorded); n > 0 && s.recorded[n-1].NextStateID == fromStateID && !s.replaying {
 			s.recorded[n-1].NextStateID = s.state.ID
-			s.recorded[n-1].Outcome = changedText(before, s.screen, s.params)
 		}
 		return true, nil
 	}
@@ -1370,6 +1373,9 @@ func (e *Engine) execAgentStep(ctx context.Context, s *session, step ActStep, wa
 	}
 	if err := execAction(ctx, s.drv, act); err != nil {
 		return false, err
+	}
+	if !wasOverlay && step.Action != "wait" {
+		s.effect = captureEffect(before, act)
 	}
 	s.params = params
 	s.agentSteps++
@@ -1396,12 +1402,6 @@ func (e *Engine) execAgentStep(ctx context.Context, s *session, step ActStep, wa
 			if path != "" && recStep.Origin+path == s.screen.URL && before.URL != s.screen.URL {
 				recStep.Navigation = graph.Digest(path)
 			}
-		}
-		if step.Index != nil && recStep.Action == "click" && recStep.MatchBy == "param_row" {
-			recStep.Outcome = rowOutcome(before, s.screen, before.Elements[*step.Index].Context)
-		}
-		if recStep.Outcome == "" && before.URL != "" && recStep.NextStateID == fromStateID {
-			recStep.Outcome = changedText(before, s.screen, params)
 		}
 	}
 	s.recorded, s.pendingSwitchURL = append(s.recorded, recStep), ""
@@ -1430,7 +1430,13 @@ func (e *Engine) MarkGoal(ctx context.Context, sessionID, goal string, verified 
 		e.closeSession(s)
 		return res, nil
 	}
-	if s.screenStale || s.screen.Overlay || failedScreen(s.screen) {
+	if s.screen.Mutating && !s.screenStale {
+		e.waitBusy(ctx, s, countDisabled(s.screen.Elements), nil)
+		if ctx.Err() != nil {
+			return Result{}, ctx.Err()
+		}
+	}
+	if s.screenStale || s.screen.Overlay || s.screen.Mutating || failedScreen(s.screen) {
 		return e.result(s, "need_decision", "agent", "observe the result and resolve any dialog or error before confirming"), nil
 	}
 	g := graph.Goal(cmp.Or(strings.TrimSpace(goal), s.goal), s.params)
@@ -1438,6 +1444,14 @@ func (e *Engine) MarkGoal(ctx context.Context, sessionID, goal string, verified 
 		return Result{}, errors.New("goal name required")
 	}
 	steps := compactRecorded(s.recorded)
+	if len(steps) > 0 && !s.replaying && s.effect.before.URL != "" {
+		for len(steps) > 1 && steps[len(steps)-1].Action == "wait" {
+			steps = steps[:len(steps)-1]
+		}
+		last := &steps[len(steps)-1]
+		last.NextStateID = s.state.ID
+		last.Outcome = s.learnOutcome(*last)
+	}
 	if len(steps) == 0 && !s.replaying {
 		steps = s.recipe
 	}
@@ -1597,45 +1611,6 @@ func isBlindStep(st graph.RecipeStep) bool {
 		(st.Action == "scroll" && st.Locator == "" && st.Label == "")
 }
 
-var failureText = regexp.MustCompile(`(?i)^(error\b|failed\b|unable to\b|could not\b|something went wrong\b)|\b(save|saving|submit|submission|request|payment|update) failed\b`)
-var numbers = regexp.MustCompile(`[0-9]+`)
-
-func changedText(before, after driver.Screen, params map[string]string) string {
-	for _, line := range after.Text {
-		if line != "" && !slices.Contains(before.Text, line) {
-			return graph.Digest(numbers.ReplaceAllString(graph.Goal(line, params), "#"))
-		}
-	}
-	return ""
-}
-
-func rowOutcome(before, after driver.Screen, row string) string {
-	if row == "" || before.URL == "" || before.URL != after.URL {
-		return ""
-	}
-	for _, el := range after.Elements {
-		if el.Role != "button" || el.Label == "" || len(el.Context) < len(row) {
-			continue
-		}
-		i := 0
-		for i < len(row) && el.Context[i] == row[i] {
-			i++
-		}
-		added, ok := strings.CutSuffix(el.Context[i:], row[i:])
-		if !ok || slices.ContainsFunc(before.Elements, func(old driver.Element) bool {
-			return old.Context == row && old.Role == el.Role && old.Label == el.Label
-		}) {
-			continue
-		}
-		return "row:" + graph.Digest(added+"\x00"+el.Label)
-	}
-	return ""
-}
-
-func failedScreen(s driver.Screen) bool {
-	return s.Status >= 400 || slices.ContainsFunc(s.Text, func(t string) bool { return failureText.MatchString(strings.TrimSpace(t)) })
-}
-
 func (e *Engine) replayRecipe(ctx context.Context, s *session, steps []graph.RecipeStep, startIdx int, wantImage bool) (Result, error) {
 	first := steps[0]
 	if startIdx == 0 && first.Origin != "" && first.Origin == graph.Origin(s.screen.URL) && first.StateID != 0 && s.state.ID != first.StateID && !s.screen.Overlay && !isBlindStep(first) && first.Action != "open" && !slices.ContainsFunc(steps, func(st graph.RecipeStep) bool { return st.StateID == s.state.ID }) {
@@ -1645,7 +1620,6 @@ func (e *Engine) replayRecipe(ctx context.Context, s *session, steps []graph.Rec
 	}
 	s.replaying, s.recipe = true, steps
 	lastAction := ""
-	confirmed := false
 	pause := func(idx int, reason string) (Result, error) {
 		if ctx.Err() != nil {
 			return Result{}, ctx.Err()
@@ -1727,7 +1701,6 @@ func (e *Engine) replayRecipe(ctx context.Context, s *session, steps []graph.Rec
 			continue
 		}
 		usedL2 := false
-		row := ""
 		if needsEl {
 			el, ok, ambig := resolveStepLayer1(s.screen.Elements, step, paramVal)
 			if !ok && !ambig && (lastAction == "click" || lastAction == "type") {
@@ -1775,7 +1748,6 @@ func (e *Engine) replayRecipe(ctx context.Context, s *session, steps []graph.Rec
 			if step.ParamSlot != "" && (step.Action == "type" || step.Action == "select") {
 				input = paramVal
 			}
-			row = el.Context
 			act = centerAction(step.Action, el, input, step.DeltaY)
 			applyDragTarget(&act, step, s.screen.Elements)
 		}
@@ -1784,8 +1756,8 @@ func (e *Engine) replayRecipe(ctx context.Context, s *session, steps []graph.Rec
 			return pause(idx, "screen changed before untargeted action")
 		}
 		before := s.screen
-		beforeURL, beforeEls, beforeText, beforeDHash, beforeDisabled := s.screen.URL, s.screen.Elements, s.screen.Text, graph.DHash(s.screen.ImagePNG), countDisabled(s.screen.Elements)
-		isFinalCommit := idx == len(steps)-1 && beforeURL != "" && step.Action != "scroll" && step.Action != "type" && step.Action != "open" && step.Action != "wait"
+		beforeDisabled := countDisabled(before.Elements)
+		isFinalCommit := idx == len(steps)-1 && before.URL != "" && commitAction(step.Action)
 		var unlockCommit func()
 		releaseCommit := func() {
 			if unlockCommit != nil {
@@ -1805,6 +1777,9 @@ func (e *Engine) replayRecipe(ctx context.Context, s *session, steps []graph.Rec
 			releaseCommit()
 			return pause(idx, fmt.Sprintf("step %d act failed: %v", idx, err))
 		}
+		if isFinalCommit {
+			s.effect = captureEffect(before, act)
+		}
 		tag := "L1"
 		if usedL2 {
 			s.decisionSteps, tag = s.decisionSteps+1, "L2"
@@ -1823,9 +1798,9 @@ func (e *Engine) replayRecipe(ctx context.Context, s *session, steps []graph.Rec
 
 		obsDur := time.Since(obsStart)
 		unchanged := func() bool {
-			return s.screen.URL == beforeURL && sameElements(beforeEls, s.screen.Elements) && slices.Equal(beforeText, s.screen.Text) && (beforeDHash == "" || graph.DHash(s.screen.ImagePNG) == beforeDHash)
+			return s.screen.URL == before.URL && sameElements(before.Elements, s.screen.Elements) && slices.Equal(before.Text, s.screen.Text) && (before.DHash == "" || s.screen.DHash == before.DHash)
 		}
-		if unchanged() && e.settle > 0 && obsDur <= 100*time.Millisecond {
+		if unchanged() && s.screen.MutStatus == 0 && e.settle > 0 && obsDur <= 100*time.Millisecond {
 			if !sleepCtx(ctx, e.settle) {
 				return Result{}, ctx.Err()
 			}
@@ -1834,7 +1809,10 @@ func (e *Engine) replayRecipe(ctx context.Context, s *session, steps []graph.Rec
 				return Result{}, ctx.Err()
 			}
 		}
-		if failedScreen(s.screen) {
+		if !isFinalCommit && s.screen.Mutating {
+			e.waitBusy(ctx, s, beforeDisabled, nil)
+		}
+		if failedScreen(s.screen) || (!isFinalCommit && s.screen.Mutating) {
 			releaseCommit()
 			return pause(idx+1, "screen reports an error")
 		}
@@ -1848,49 +1826,43 @@ func (e *Engine) replayRecipe(ctx context.Context, s *session, steps []graph.Rec
 			return pause(idx+1, "dialog requires explicit action")
 		}
 		if isFinalCommit {
-			matches := func() bool {
-				if strings.HasPrefix(step.Outcome, "row:") {
-					return rowOutcome(before, s.screen, row) == step.Outcome
-				}
-				if step.Outcome != "" && changedText(before, s.screen, s.params) != step.Outcome {
+			e.waitBusy(ctx, s, beforeDisabled, func() bool {
+				if failedScreen(s.screen) || s.screen.Overlay {
 					return false
 				}
-				return step.NextStateID == 0 || step.NextStateID == step.StateID || step.NextStateID == s.state.ID
-			}
-			e.waitBusy(ctx, s, beforeDisabled, func() bool {
-				return !failedScreen(s.screen) && !s.screen.Overlay && (unchanged() || !matches())
+				if step.Outcome != "" {
+					return !s.matchesOutcome(step.Outcome)
+				}
+				return unchanged() || (step.NextStateID != 0 && step.NextStateID != step.StateID && step.NextStateID != s.state.ID)
 			})
 			releaseCommit()
 			if ctx.Err() != nil {
 				return Result{}, ctx.Err()
 			}
-			if s.screen.Mutating || unchanged() {
+			if step.Outcome == "" && unchanged() {
 				return pause(idx+1, "effect unconfirmed; verify before retrying")
 			}
-			if !matches() {
-				return pause(idx+1, "expected confirmation did not appear")
-			}
-			confirmed = step.Outcome != ""
 		}
 	}
 	last := steps[len(steps)-1]
-	if s.screen.Overlay || failedScreen(s.screen) {
-		return pause(len(steps), "screen reports an error or pending dialog")
+	if s.screen.Overlay || failedScreen(s.screen) || s.screen.Mutating {
+		return pause(len(steps), "screen reports an error, pending request or dialog")
 	}
-	if strings.HasPrefix(last.Outcome, "row:") && !confirmed {
-		return pause(len(steps), "verify the row change before continuing")
-	}
-	verified := confirmed || (last.NextStateID != 0 && last.NextStateID != last.StateID && last.NextStateID == s.state.ID)
-	if !verified && s.screen.URL != "" {
+	verified := last.NextStateID != 0 && last.NextStateID != last.StateID && last.NextStateID == s.state.ID
+	if last.Outcome != "" && commitAction(last.Action) {
+		if !s.matchesOutcome(last.Outcome) {
+			return pause(len(steps), "expected confirmation did not appear")
+		}
+		verified = true
+	} else if !verified && s.screen.URL != "" {
 		if last.NextStateID != 0 && last.NextStateID != last.StateID {
 			return pause(len(steps), "expected final state did not appear")
 		}
-		if startIdx == len(steps) && last.Outcome != "" && changedText(driver.Screen{}, s.screen, s.params) == last.Outcome {
-			verified = true
-		} else if last.Action == "click" || last.Action == "double_click" || last.Action == "right_click" {
+		if last.Action == "click" || last.Action == "double_click" || last.Action == "right_click" {
 			return pause(len(steps), "verify the result before continuing")
 		}
 	}
+	s.effect = actionEffect{}
 	s.replaying = false
 	if verified {
 		e.graph.SucceedRecipe(s.rootApp, s.goal)
@@ -1976,7 +1948,7 @@ func hasParamCandidate(els []driver.Element, step graph.RecipeStep) bool {
 		return false
 	}
 	for _, el := range els {
-		if !strings.Contains(el.Value, "disabled") && stepMatchesRole(step, el.Role) && matchesParamTemplate(el, step) {
+		if !strings.Contains(el.Value, "disabled") && stepMatchesRole(step, el) && matchesParamTemplate(el, step) {
 			return true
 		}
 	}
@@ -2134,7 +2106,7 @@ func (e *Engine) regroundStepLayer2(ctx context.Context, s *session, idx int, st
 	options, seenHref, seenDesc := map[string]string{}, map[string]bool{}, map[string]bool{}
 	collect := func(pred func(driver.Element) bool) {
 		for i, el := range s.screen.Elements {
-			if len(options) >= maxRegroundOptions || strings.Contains(el.Value, "disabled") || !pred(el) {
+			if graph.Frame(el.Locator) != step.Frame || len(options) >= maxRegroundOptions || strings.Contains(el.Value, "disabled") || !pred(el) {
 				continue
 			}
 			if hk := hrefKey(el.Href); hk != "" {
@@ -2168,21 +2140,21 @@ func (e *Engine) regroundStepLayer2(ctx context.Context, s *session, idx int, st
 		if hasParamTemplate(step) {
 			if len(toks) > 0 {
 				collect(func(el driver.Element) bool {
-					return stepMatchesRole(step, el.Role) && matchesParamTemplate(el, step) && tokenScore(textOf(el), toks) > 0
+					return stepMatchesRole(step, el) && matchesParamTemplate(el, step) && tokenScore(textOf(el), toks) > 0
 				})
 			}
 			collect(func(el driver.Element) bool {
-				return stepMatchesRole(step, el.Role) && matchesParamTemplate(el, step)
+				return stepMatchesRole(step, el) && matchesParamTemplate(el, step)
 			})
 		}
 		if len(options) == 0 {
 			if len(toks) > 0 {
 				collect(func(el driver.Element) bool {
-					return stepMatchesRole(step, el.Role) && tokenScore(textOf(el), toks) > 0
+					return stepMatchesRole(step, el) && tokenScore(textOf(el), toks) > 0
 				})
 			}
-			collect(func(el driver.Element) bool { return el.Context != "" && stepMatchesRole(step, el.Role) })
-			collect(func(el driver.Element) bool { return stepMatchesRole(step, el.Role) })
+			collect(func(el driver.Element) bool { return el.Context != "" && stepMatchesRole(step, el) })
+			collect(func(el driver.Element) bool { return stepMatchesRole(step, el) })
 		}
 	case step.Action == "type":
 		collect(func(el driver.Element) bool {
@@ -2194,12 +2166,12 @@ func (e *Engine) regroundStepLayer2(ctx context.Context, s *session, idx int, st
 		if plainLabel != "" {
 			if toks := queryTokens(plainLabel); len(toks) > 0 {
 				collect(func(el driver.Element) bool {
-					return stepMatchesRole(step, el.Role) && tokenScore(el.Label, toks) > 0
+					return stepMatchesRole(step, el) && tokenScore(el.Label, toks) > 0
 				})
 			}
 		}
 		if step.Role != "" {
-			collect(func(el driver.Element) bool { return stepMatchesRole(step, el.Role) })
+			collect(func(el driver.Element) bool { return stepMatchesRole(step, el) })
 		}
 		if len(options) == 0 {
 			collect(func(el driver.Element) bool { return el.Role != "textbox" })
@@ -2227,12 +2199,12 @@ func (e *Engine) regroundStepLayer2(ctx context.Context, s *session, idx int, st
 	return el, true
 }
 
-func stepMatchesRole(step graph.RecipeStep, role string) bool {
-	return step.Role == "" || role == step.Role
+func stepMatchesRole(step graph.RecipeStep, el driver.Element) bool {
+	return graph.Frame(el.Locator) == step.Frame && (step.Role == "" || el.Role == step.Role)
 }
 
 func stepMatchesLocator(step graph.RecipeStep, loc string) bool {
-	return step.Locator != "" && (loc == step.Locator || graph.SanitizeLocator(loc) == step.Locator || (strings.HasPrefix(step.Locator, "loch:") && "loch:"+graph.Digest(loc) == step.Locator))
+	return step.Locator != "" && graph.Frame(loc) == step.Frame && (loc == step.Locator || graph.SanitizeLocator(loc) == step.Locator || (strings.HasPrefix(step.Locator, "loch:") && "loch:"+graph.Digest(loc) == step.Locator))
 }
 
 func stepMatchesLabel(step graph.RecipeStep, label string) bool {
@@ -2303,7 +2275,7 @@ func resolveStepLayer1(els []driver.Element, step graph.RecipeStep, paramVal str
 		}
 		var cands []driver.Element
 		for _, el := range els {
-			if !strings.Contains(el.Value, "disabled") && stepMatchesRole(step, el.Role) && matchesParamTemplate(el, step) {
+			if !strings.Contains(el.Value, "disabled") && stepMatchesRole(step, el) && matchesParamTemplate(el, step) {
 				cands = append(cands, el)
 			}
 		}
@@ -2312,7 +2284,7 @@ func resolveStepLayer1(els []driver.Element, step graph.RecipeStep, paramVal str
 	if step.Locator != "" {
 		el, n := uniqueEl(els, func(el driver.Element) bool { return stepMatchesLocator(step, el.Locator) })
 		if n > 0 {
-			if n > 1 || strings.Contains(el.Value, "disabled") || !stepMatchesRole(step, el.Role) || !stepMatchesLabel(step, el.Label) {
+			if n > 1 || strings.Contains(el.Value, "disabled") || !stepMatchesRole(step, el) || !stepMatchesLabel(step, el.Label) {
 				return driver.Element{}, false, true
 			}
 			return el, true, false
@@ -2320,7 +2292,7 @@ func resolveStepLayer1(els []driver.Element, step graph.RecipeStep, paramVal str
 	}
 	if step.Label != "" {
 		el, n := uniqueEl(els, func(el driver.Element) bool {
-			return !strings.Contains(el.Value, "disabled") && stepMatchesRole(step, el.Role) && stepMatchesLabel(step, el.Label)
+			return !strings.Contains(el.Value, "disabled") && stepMatchesRole(step, el) && stepMatchesLabel(step, el.Label)
 		})
 		return el, n == 1, n > 1
 	}
@@ -2715,7 +2687,7 @@ func fillOpenStep(rs *graph.RecipeStep, rawURL, originURL, explicitSlot string, 
 }
 
 func buildRecipeStep(s *session, step ActStep, act driver.Action, el driver.Element, hasEl bool, recorded []graph.RecipeStep, pendingSwitchURL string, params map[string]string) graph.RecipeStep {
-	rs := graph.RecipeStep{Action: act.Kind, Origin: graph.Origin(s.screen.URL)}
+	rs := graph.RecipeStep{Action: act.Kind, Frame: graph.Frame(el.Locator), Origin: graph.Origin(s.screen.URL)}
 	prevApp := s.rootApp
 	for _, st := range recorded {
 		if st.App != "" {
@@ -2799,7 +2771,7 @@ func inferInputSlot(params map[string]string, input, explicit string) string {
 func inferClickMatch(els []driver.Element, params map[string]string, el driver.Element, explicit string) (string, string) {
 	repeated := func() bool {
 		_, n := uniqueEl(els, func(cand driver.Element) bool {
-			return cand.Role == el.Role && sameLabel(cand.Label, el.Label)
+			return cand.Role == el.Role && sameLabel(cand.Label, el.Label) && graph.Frame(cand.Locator) == graph.Frame(el.Locator)
 		})
 		return n >= 2
 	}
@@ -2989,8 +2961,11 @@ func (e *Engine) observeSession(ctx context.Context, s *session, wantImage bool)
 	if s.startURL == "" && screen.URL != "" {
 		s.startURL = screen.URL
 	}
-	if screen.URL != "" && (screen.Canvas || len(screen.Elements) == 0) && !screen.Overlay && len(screen.ImagePNG) == 0 {
+	if (screen.Canvas || (screen.URL != "" && len(screen.Elements) == 0)) && screen.DHash == "" && !screen.Overlay && len(screen.ImagePNG) == 0 {
 		screen.ImagePNG, _, _ = driverScreenshot(ctx, s.drv)
+	}
+	if screen.DHash == "" {
+		screen.DHash = graph.DHash(screen.ImagePNG)
 	}
 	st, sim, err := e.graph.Observe(s.app, screen)
 	if err != nil {
@@ -3010,7 +2985,7 @@ func (e *Engine) result(s *session, status, layer, reason string) Result {
 		}
 	}
 	return Result{
-		Status: status, SessionID: s.id, App: s.app, Goal: s.goal,
+		Status: status, MutStatus: s.screen.MutStatus, SessionID: s.id, App: s.app, Goal: s.goal,
 		StateID: s.state.ID, StateName: cmp.Or(s.state.Name, s.screen.Title),
 		MatchSim: s.sim, Layer: layer, Reason: reason,
 		GraphSteps: s.graphSteps, DecisionSteps: s.decisionSteps,

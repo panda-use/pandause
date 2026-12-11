@@ -1,4 +1,4 @@
-(function (op, locator, input, extra) {
+(function (op, locator, input, extra, site) {
   const actionable = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=radio],[role=checkbox],[role=tab],[role=menuitem],[role=option],[role=switch],[role=combobox],[contenteditable=""],[contenteditable=true],[tabindex]:not([tabindex="-1"]),[onclick],[draggable=true]'
   const inputRoles = { radio: 'radio', checkbox: 'checkbox', submit: 'button', button: 'button', reset: 'button', image: 'button', range: 'slider' }
   const tagRoles = { a: 'link', button: 'button', summary: 'button', select: 'combobox', textarea: 'textbox' }
@@ -134,6 +134,7 @@
       masked: el.type === 'password',
       sensitive: el.type === 'password' || /password|one-time-code|cc-(number|csc)|passcode|secret|token|card.?number|cvc|cvv/i.test([el.autocomplete, el.id, el.name].join(' ')),
       checked: el.checked || attr(el, 'aria-checked') === 'true',
+      pressed: attr(el, 'aria-pressed') === 'true',
       selected: el.selected || attr(el, 'aria-selected') === 'true',
       disabled: el.matches(':disabled') || attr(el, 'aria-disabled') === 'true',
       expanded: attr(el, 'aria-expanded') === 'true' || el.parentElement?.open && tag(el) === 'summary',
@@ -311,38 +312,49 @@
     el.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: dt }))
   }
 
-  const siteHost = (h) => h.toLowerCase().split('.').slice(-2).join('.')
-
-  function sameSite(raw) {
-    if (!raw) return true
+  function track(request, method, raw) {
+    let url
     try {
-      const u = new URL(String(raw), location.href)
-      return u.hostname === location.hostname || siteHost(u.hostname) === siteHost(location.hostname)
+      url = new URL(raw, document.baseURI)
     } catch {
-      return true
+      return request
     }
-  }
-
-  function track(request, mut) {
-    const settle = () => {
-      window.stategraph.pending.delete(request)
-      window.stategraph.changed = Date.now()
+    const sg = window.stategraph
+    const host = sg.site || location.hostname
+    if (url.protocol !== location.protocol || (url.hostname !== host && !url.hostname.endsWith('.' + host))) return request
+    const action = sg.action
+    const mut = !/^(GET|HEAD|OPTIONS)$/.test(method)
+    sg.pending.set(request, { at: Date.now(), action, mut })
+    const settle = (response) => {
+      sg.pending.delete(request)
+      sg.changed = Date.now()
+      if (!mut || !action || sg.action !== action) return
+      const status = response?.status || -1
+      if (action.status && status >= 200 && status < 400) return
+      const path = url.pathname.replace(/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|\d+/gi, '#')
+      action.origin = url.origin
+      action.endpoint = method + ' ' + path.replace(/[^/]*[%@][^/]*/g, '#')
+      action.status = status
     }
-    window.stategraph.pending.set(request, { at: Date.now(), mut: Boolean(mut) })
-    request.then(settle, settle)
+    request.then(settle, () => settle(null))
     return request
   }
 
   try {
     if (!window.stategraph?.pending) {
-      window.stategraph = Object.assign({ pending: new Map(), left: 0 }, window.stategraph || {})
+      const sg = window.stategraph = Object.assign({ pending: new Map(), left: 0 }, window.stategraph || {})
+      let seq = Math.floor(performance.timeOrigin * 1000)
+      sg.begin = () => {
+        sg.action = { seq: ++seq }
+        sg.changed = sg.acted = Date.now()
+      }
       const origFetch = window.fetch
       if (origFetch) {
         window.fetch = (...args) => {
           const req = origFetch.apply(window, args)
           const url = typeof args[0] === 'string' ? args[0] : (args[0]?.url ?? args[0])
           const m = String(args[1]?.method || args[0]?.method || 'GET').toUpperCase()
-          return sameSite(url) ? track(req, m !== 'GET' && m !== 'HEAD') : req
+          return track(req, m, url)
         }
       }
       const origOpen = XMLHttpRequest.prototype.open
@@ -352,9 +364,9 @@
         return origOpen.call(this, m, u, ...rest)
       }
       XMLHttpRequest.prototype.send = function (...args) {
-        if (!this.__sg || sameSite(this.__sg.u)) {
-          const mut = Boolean(this.__sg && this.__sg.m !== 'GET' && this.__sg.m !== 'HEAD')
-          track(new Promise((done) => this.addEventListener('loadend', done, { once: true })), mut)
+        if (this.__sg) {
+          const done = new Promise((resolve) => this.addEventListener('loadend', () => resolve({ status: this.status }), { once: true }))
+          track(done, this.__sg.m, this.__sg.u)
         }
         return origSend.apply(this, args)
       }
@@ -367,6 +379,20 @@
       })
     }
     if (op === 'boot') return '{}'
+    if (op === 'frame') {
+      const el = locator
+      if (el.ownerDocument !== document || el.contentDocument) throw Error('frame is not a direct cross-origin child')
+      if (!el.isConnected || el.closest('[aria-hidden=true],[inert]') || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || !el.clientWidth || !el.clientHeight) throw Error('frame unavailable')
+      if (input) scrollIfNeeded(el)
+      const b = viewportRect(el)
+      const sx = b.width / el.offsetWidth
+      const sy = b.height / el.offsetHeight
+      const x = b.left + (el.clientLeft + (input?.x || 0)) * sx
+      const y = b.top + (el.clientTop + (input?.y || 0)) * sy
+      if (!input) return JSON.stringify({ x: x / innerWidth, y: y / innerHeight, w: el.clientWidth * sx / innerWidth, h: el.clientHeight * sy / innerHeight })
+      if (!hitOk(el, el, el.ownerDocument, x - b.ox, y - b.oy)) throw Error('frame is covered')
+      return JSON.stringify({ x, y })
+    }
     if (op === 'observe') {
       if (!document.documentElement) return JSON.stringify({ ready: false })
       if (Date.now() - window.stategraph.scanned < Number(input)) return '{"ready":false}'
@@ -396,6 +422,7 @@
       const modal = [...document.querySelectorAll('[aria-modal=true],dialog:modal')].filter(visibleModal).pop()
       const scope = modal || document.documentElement
       const elements = []
+      let crossFrames = false
       const controls = new Map()
       const paths = new Map()
       const hasTarget = document.querySelector('base[target]')
@@ -485,15 +512,16 @@
             }
           }
           if (host.shadowRoot) collect(host.shadowRoot, prefix + locate(host, root) + ' >>> ', offX, offY)
-          if (tag(host) === 'iframe' && rendered(host)) {
+          if (tag(host) === 'iframe' && rendered(host) && host.checkVisibility({ opacityProperty: true })) {
             try {
               const doc = host.contentDocument
+              if (!doc) crossFrames = true
               if (doc && doc.body) {
                 const fb = bounds(host)
                 if (doc.body.innerText) texts.push(doc.body.innerText)
                 collect(doc, prefix + locate(host, root) + ' >> ', offX + (fb.x || 0), offY + (fb.y || 0))
               }
-            } catch {}
+            } catch { crossFrames = true }
           }
         }
       }
@@ -526,7 +554,8 @@
       if (ready) window.stategraph.controls = controls
       const text = ready ? shown.split('\n').map((line) => norm(line).slice(0, 200)).filter(Boolean).slice(0, 600) : []
       const busy = pendingVals.some((v) => v.at >= actedAt && now - v.at < 4500)
-      const mutating = pendingVals.some((v) => v.mut && v.at >= actedAt && now - v.at < 5000)
+      const action = window.stategraph.action
+      const mutating = pendingVals.some((v) => v.mut && v.action === action && now - v.at < 5000)
       const scrollY = Math.round(window.scrollY || document.documentElement.scrollTop || 0)
       const scrollH = Math.round(Math.max(document.documentElement.scrollHeight || 0, document.body?.scrollHeight || 0))
       const viewportH = Math.round(window.innerHeight || document.documentElement.clientHeight || 0)
@@ -543,7 +572,12 @@
         ready,
         busy,
         mutating,
+        mut_status: action?.status,
+        mut_endpoint: action?.endpoint,
+        mut_origin: action?.origin,
+        mut_seq: action?.seq,
         overlay: Boolean(modal),
+        cross_frames: crossFrames || undefined,
         canvas,
         app: location.hostname.replace(/^www\./, '') || 'safari',
         url: location.href,
@@ -556,7 +590,11 @@
         text,
       })
     }
-    if (op !== 'commit_type') window.stategraph.clearArm?.()
+    if (op !== 'commit_type') {
+      window.stategraph.clearArm?.()
+      window.stategraph.site = site
+      if (op !== 'prep_type' || input !== 'select') window.stategraph.begin()
+    }
     if (op === 'open') {
       if (!/^https?:\/\//i.test(input)) return JSON.stringify({ error: 'not a web address ' + input })
       markGone()
@@ -564,7 +602,6 @@
       return '{}'
     }
     if (op === 'hotkey') {
-      window.stategraph.changed = window.stategraph.acted = Date.now()
       const target = document.activeElement || document.body
       const key = /^(enter|return)$/i.test(input) ? 'Enter' : input
       const codes = { Enter: 13, Escape: 27, Tab: 9, Backspace: 8, ArrowDown: 40, ArrowUp: 38 }
@@ -594,7 +631,6 @@
     if (op === 'locate_point') {
       const el = resolve(locator)
       if (!el) return JSON.stringify({ error: 'control missing or ambiguous' })
-      window.stategraph.changed = window.stategraph.acted = Date.now()
       const { target, x, y } = pointFor(el)
       if (input !== 'right_click') {
         const { mayNav, form, isSubmit } = navTarget(target)
@@ -631,7 +667,6 @@
       return '{}'
     }
     if (op === 'prep_key') {
-      window.stategraph.changed = window.stategraph.acted = Date.now()
       if (/^(enter|return)$/i.test(input)) {
         const form = document.activeElement?.form || document.activeElement?.closest?.('form')
         if (form) {
@@ -649,7 +684,6 @@
       const el = locator ? resolve(locator) : activeTarget()
       if (!el) {
         if (!locator) {
-          window.stategraph.changed = window.stategraph.acted = Date.now()
           return JSON.stringify({ ok: true, has_val: false })
         }
         return JSON.stringify({ error: 'control missing or ambiguous' })
@@ -658,7 +692,6 @@
       if (el.isContentEditable) return JSON.stringify({ ok: false })
       if (!/^(input|textarea)$/.test(tag(el))) {
         if (!locator) {
-          window.stategraph.changed = window.stategraph.acted = Date.now()
           return JSON.stringify({ ok: true, has_val: false })
         }
         return JSON.stringify({ ok: false })
@@ -666,7 +699,6 @@
       if (/^(date|time|datetime-local|month|week|color|range)$/.test(el.type)) {
         return JSON.stringify({ ok: false })
       }
-      window.stategraph.changed = window.stategraph.acted = Date.now()
       if (input === 'select') {
         if (el !== activeTarget()) throw Error('focus moved away from input')
         if (el.value) el.select()
@@ -681,7 +713,6 @@
     }
     const el = locator ? resolve(locator) : (op === 'type' ? activeTarget() : null)
     if (!el) return JSON.stringify({ error: 'control missing or ambiguous' })
-    window.stategraph.changed = window.stategraph.acted = Date.now()
     if (op !== 'scroll') pointFor(el)
     const low = norm(input).toLowerCase()
     const hash = input.startsWith('opth:') ? input.slice(5) : ''

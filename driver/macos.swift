@@ -24,6 +24,7 @@ struct ElementOut: Codable {
     var value: String
     var actions: [String]
     var bounds: RectOut
+    var context: String?
 }
 
 struct ScreenOut: Codable {
@@ -36,6 +37,7 @@ struct ScreenOut: Codable {
     var text: [String]
     var image_b64: String?
     var error: String?
+    var dhash: String?
 }
 
 struct RequestIn: Codable {
@@ -206,6 +208,51 @@ func pngFromCGImage(_ img: CGImage) -> Data? {
     return data as Data
 }
 
+func dHash(_ img: CGImage) -> String? {
+    let w = img.width, h = img.height, size = img.bitsPerPixel / 8
+    guard w >= 17, h >= 16, img.bitsPerComponent == 8, size == 3 || size == 4,
+          img.colorSpace?.model == .rgb, let data = img.dataProvider?.data,
+          CFDataGetLength(data) >= img.bytesPerRow * h, let pixels = CFDataGetBytePtr(data) else { return nil }
+    defer { withExtendedLifetime(data) {} }
+    let first = img.alphaInfo == .premultipliedFirst || img.alphaInfo == .first || img.alphaInfo == .noneSkipFirst
+    let little = img.bitmapInfo.contains(.byteOrder32Little)
+    let step = little ? -1 : 1
+    let red = (little ? size - 1 : 0) + (first ? step : 0)
+    let alpha = first == little ? size - 1 : 0
+    let premultiplied = img.alphaInfo == .premultipliedFirst || img.alphaInfo == .premultipliedLast
+    let hasAlpha = premultiplied || img.alphaInfo == .first || img.alphaInfo == .last
+    var raw = [UInt8](repeating: 0, count: 32)
+    for row in 0..<16 {
+        let y0 = row * h / 16, y1 = (row + 1) * h / 16
+        var previous = 0
+        for col in 0..<17 {
+            let x0 = col * w / 17, x1 = (col + 1) * w / 17
+            var sum = 0, count = 0
+            for y in stride(from: y0, to: y1, by: max(1, (y1 - y0) / 4)) {
+                for x in stride(from: x0, to: x1, by: max(1, (x1 - x0) / 4)) {
+                    let p = pixels + y * img.bytesPerRow + x * size
+                    let a = hasAlpha ? Int(p[alpha]) : 255
+                    func channel(_ offset: Int) -> Int {
+                        let c = Int(p[offset])
+                        if a == 255 { return c * 257 }
+                        if a == 0 { return 0 }
+                        return (premultiplied ? (c * 255 + a / 2) / a : c) * 257 * a / 255
+                    }
+                    sum += (channel(red) * 299 + channel(red + step) * 587 + channel(red + 2 * step) * 114) >> 18
+                    count += 1
+                }
+            }
+            let current = sum / count
+            if previous > current {
+                let bit = row * 16 + col - 1
+                raw[bit / 8] |= 1 << (bit % 8)
+            }
+            previous = current
+        }
+    }
+    return raw.map { String(format: "%02x", $0) }.joined()
+}
+
 func fallbackCaptureWindow(_ winID: CGWindowID) -> (CGImage?, Data?) {
     guard winID != 0 else { return (nil, nil) }
     let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("\(UUID()).png")
@@ -256,42 +303,64 @@ func captureWindow(_ winID: CGWindowID, pid: pid_t, needPNG: Bool) -> (CGImage?,
     return (img, data, scFrame)
 }
 
-func ocrKeypoints(_ img: CGImage, winFrame: CGRect) -> ([ElementOut], [String]) {
+func ocrKeypoints(_ img: CGImage, winFrame: CGRect, hidden: [CGRect]) -> ([ElementOut], [String]) {
     let req = VNRecognizeTextRequest()
     req.recognitionLevel = .fast
     req.usesLanguageCorrection = false
     let handler = VNImageRequestHandler(cgImage: img, options: [:])
     try? handler.perform([req])
-    var items = [(ny: Double, nx: Double, nw: Double, nh: Double, label: String)]()
+    var items = [(box: CGRect, label: String)]()
     for obs in (req.results ?? []) {
         guard let cand = obs.topCandidates(1).first else { continue }
         let label = cleanText(cand.string)
         if label.isEmpty { continue }
         let bb = obs.boundingBox
-        let nx = Double(bb.origin.x)
-        let ny = Double(1.0 - bb.origin.y - bb.size.height)
-        if ny < 0.045 { continue }
-        items.append((ny, nx, Double(bb.size.width), Double(bb.size.height), label))
+        let box = CGRect(x: bb.minX, y: 1 - bb.maxY, width: bb.width, height: bb.height)
+        if box.minY < 0.045 || hidden.contains(where: { $0.intersects(box) }) { continue }
+        items.append((box, label))
     }
-    items.sort { abs($0.ny - $1.ny) > 0.012 ? $0.ny < $1.ny : $0.nx < $1.nx }
+    items.sort { $0.box.minY < $1.box.minY }
+    var lines = [(box: CGRect, labels: [(box: CGRect, label: String)])]()
+    for item in items {
+        if let last = lines.last, last.box.maxY > item.box.midY {
+            let i = lines.count - 1
+            lines[i].box = last.box.union(item.box)
+            lines[i].labels.append(item)
+        } else {
+            lines.append((item.box, [item]))
+        }
+    }
     var els = [ElementOut]()
     var texts = [String]()
     var seenLoc = [String: Int]()
-    for it in items {
-        texts.append(String(it.label.prefix(200)))
-        let zone = "\(Int(it.nx * 3))_\(Int(it.ny * 3))"
-        let baseLoc = "ocr:\(it.label.prefix(40).lowercased())@\(zone)"
-        let count = (seenLoc[baseLoc] ?? 0) + 1
-        seenLoc[baseLoc] = count
-        let loc = count == 1 ? baseLoc : "\(baseLoc)#\(count)"
-        let rect = RectOut(x: it.nx, y: it.ny, w: it.nw, h: it.nh)
-        cachedFrames[loc] = CGRect(
-            x: winFrame.origin.x + it.nx * winFrame.width,
-            y: winFrame.origin.y + it.ny * winFrame.height,
-            width: it.nw * winFrame.width,
-            height: it.nh * winFrame.height
-        )
-        els.append(ElementOut(role: "ocr", label: String(it.label.prefix(120)), locator: loc, value: "", actions: ["click"], bounds: rect))
+    var start = 0
+    for i in lines.indices {
+        let line = lines[i]
+        for (box, label) in line.labels.sorted(by: { $0.box.minX < $1.box.minX }) {
+            texts.append(String(label.prefix(200)))
+            let zone = "\(Int(box.minX * 3))_\(Int(box.minY * 3))"
+            let baseLoc = "ocr:\(label.prefix(40).lowercased())@\(zone)"
+            let count = (seenLoc[baseLoc] ?? 0) + 1
+            seenLoc[baseLoc] = count
+            let loc = count == 1 ? baseLoc : "\(baseLoc)#\(count)"
+            let rect = RectOut(x: box.minX, y: box.minY, w: box.width, h: box.height)
+            cachedFrames[loc] = CGRect(x: winFrame.minX + box.minX * winFrame.width, y: winFrame.minY + box.minY * winFrame.height,
+                                       width: box.width * winFrame.width, height: box.height * winFrame.height)
+            els.append(ElementOut(role: "ocr", label: String(label.prefix(120)), locator: loc, value: "", actions: ["click"], bounds: rect))
+        }
+        if i + 1 < lines.count {
+            let next = lines[i + 1]
+            let gap = next.box.minY - line.box.maxY
+            if gap < min(0.018, line.box.height) && next.box.maxY - els[start].bounds.y < 0.14 &&
+                abs(next.box.minX - line.box.minX) < 0.08 && min(next.labels.count, line.labels.count) == 1 {
+                continue
+            }
+        }
+        if els.count - start > 1 {
+            let context = String(texts[start...].joined(separator: " ").prefix(240))
+            for idx in start..<els.count { els[idx].context = context }
+        }
+        start = els.count
     }
     return (els, texts)
 }
@@ -373,6 +442,7 @@ func observe(_ req: RequestIn) -> ScreenOut {
     var elements = [ElementOut]()
     var texts = [String]()
     var visited = 0
+    var hasSecureInput = false
     let maxNodes = 1200
     let maxDepth = 20
 
@@ -383,6 +453,7 @@ func observe(_ req: RequestIn) -> ScreenOut {
         let rawRole = (vals[0] as? String) ?? ""
         if rawRole.isEmpty { return }
         let subrole = (vals[1] as? String) ?? ""
+        if subrole == "AXSecureTextField" { hasSecureInput = true }
         let axTitle = cleanText(vals[2] as? String)
         let axDesc = cleanText(vals[3] as? String)
         let axPh = cleanText(vals[4] as? String)
@@ -404,9 +475,11 @@ func observe(_ req: RequestIn) -> ScreenOut {
         let role = shortRole(subrole == "AXSwitch" ? "AXSwitch" : rawRole)
         let label = [axTitle, axDesc, axPh, axHelp].first(where: { !$0.isEmpty }) ?? ""
 
-        if rawRole == "AXStaticText" {
-            let t = valStr.isEmpty ? label : valStr
-            if !t.isEmpty && texts.count < 250 { texts.append(String(t.prefix(200))) }
+        let first = elements.count, textStart = texts.count
+        let row = rawRole == "AXRow" || rawRole == "AXCell"
+        if rawRole == "AXStaticText" || row {
+            let t = row || valStr.isEmpty ? label : valStr
+            if !t.isEmpty { texts.append(String(t.prefix(200))) }
         }
 
         let seg = axID.isEmpty ? (label.isEmpty ? "\(rawRole)#\(sibling)" : "\(rawRole)[\(label.prefix(40))]") : "id:\(axID)"
@@ -452,15 +525,24 @@ func observe(_ req: RequestIn) -> ScreenOut {
             ))
         }
 
+        if role == "textbox" { return }
         let collapsed = (rawRole == "AXGroup" || rawRole == "AXScrollArea") && axID.isEmpty && label.isEmpty
         for (idx, child) in children.enumerated() {
             walk(child, depth: collapsed ? depth : depth + 1, path: collapsed ? path : nextPath, sibling: idx)
         }
+        if row && textStart < texts.count && !elements[first...].contains(where: { $0.value.contains("sensitive") }) {
+            let context = String(texts[textStart...].joined(separator: " ").prefix(240))
+            for idx in first..<elements.count where context != elements[idx].label {
+                elements[idx].context = context
+            }
+        }
     }
 
     walk(scope, depth: 0, path: "", sibling: 0)
+    if texts.count > 250 { texts.removeSubrange(250...) }
 
     var imgB64: String? = nil
+    var dhash: String?
     let contentCount = elements.filter { $0.bounds.y >= 0.06 && $0.bounds.h > 0 }.count
     let sparse = contentCount < 3
     lastSparse = sparse
@@ -472,8 +554,9 @@ func observe(_ req: RequestIn) -> ScreenOut {
         if let f = scFrame, f.width > 0, f.height > 0 {
             lastWindowFrame = f
         }
-        if sparse, let img = cgImg {
-            var (ocrEls, ocrTexts) = ocrKeypoints(img, winFrame: lastWindowFrame)
+        if sparse, !hasSecureInput, let img = cgImg {
+            let hidden = elements.filter { $0.role == "textbox" }.map { CGRect(x: $0.bounds.x, y: $0.bounds.y, width: $0.bounds.w, height: $0.bounds.h) }
+            var (ocrEls, ocrTexts) = ocrKeypoints(img, winFrame: lastWindowFrame, hidden: hidden)
             for _ in 0..<2 where ocrEls.isEmpty {
                 Thread.sleep(forTimeInterval: 0.35)
                 let (nextImg, nextPNG, nextFrame) = captureWindow(winID, pid: pid, needPNG: false)
@@ -483,18 +566,19 @@ func observe(_ req: RequestIn) -> ScreenOut {
                 guard let nextImg = nextImg else { continue }
                 cgImg = nextImg
                 pngData = nextPNG
-                (ocrEls, ocrTexts) = ocrKeypoints(nextImg, winFrame: lastWindowFrame)
+                (ocrEls, ocrTexts) = ocrKeypoints(nextImg, winFrame: lastWindowFrame, hidden: hidden)
             }
             elements.append(contentsOf: ocrEls)
             if texts.isEmpty { texts = ocrTexts }
         }
+        dhash = cgImg.flatMap(dHash)
         if wantImage, let data = pngData ?? cgImg.flatMap(pngFromCGImage) {
             imgB64 = data.base64EncodedString()
         } else if wantImage && !CGPreflightScreenCaptureAccess() {
             return ScreenOut(app: appName, window: String(winID), title: title, overlay: overlay, canvas: sparse, elements: elements, text: texts, image_b64: nil, error: "macOS Screen Recording permission required: grant access in System Settings > Privacy & Security > Screen & System Audio Recording")
         }
     }
-    return ScreenOut(app: appName, window: String(winID), title: title, overlay: overlay, canvas: sparse, elements: elements, text: texts, image_b64: imgB64, error: nil)
+    return ScreenOut(app: appName, window: String(winID), title: title, overlay: overlay, canvas: sparse, elements: elements, text: texts, image_b64: imgB64, error: nil, dhash: dhash)
 }
 
 func restoreCursor(_ saved: CGPoint?) {

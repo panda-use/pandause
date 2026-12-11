@@ -2,6 +2,7 @@ package graph
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -157,6 +158,9 @@ func cleanLocPart(s string) string {
 
 func SanitizeLocator(loc string) string {
 	loc = strings.TrimSpace(loc)
+	if frame := Frame(loc); frame != "" {
+		return frame + SanitizeLocator(strings.TrimPrefix(loc, frame))
+	}
 	if strings.HasPrefix(loc, "ocrh:") {
 		return loc
 	}
@@ -511,8 +515,20 @@ func IsSafeTypeLiteral(s string) bool {
 	return !strings.ContainsAny(v, " \t\r\n") && (strings.HasPrefix(low, "chrome://") || strings.HasPrefix(low, "about:"))
 }
 
+func Frame(loc string) string {
+	if strings.HasPrefix(loc, "oopif:") {
+		if frame, _, ok := strings.Cut(loc, " >> "); ok && len(frame) == len("oopif:")+32 {
+			if _, err := hex.DecodeString(frame[len("oopif:"):]); err == nil {
+				return frame + " >> "
+			}
+		}
+	}
+	return ""
+}
+
 func SanitizeRecipeStep(st RecipeStep, params map[string]string) RecipeStep {
 	out := RecipeStep{
+		Frame:  Frame(cmp.Or(st.Frame, st.Locator)),
 		Masked: st.Masked, Action: strings.TrimSpace(st.Action), Origin: Origin(st.Origin), Outcome: st.Outcome, Navigation: st.Navigation,
 		Role:        strings.TrimSpace(st.Role),
 		ParamSlot:   SlotKey(st.ParamSlot),
