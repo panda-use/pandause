@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"cmp"
 	"context"
+	"crypto/rand"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -29,23 +30,14 @@ const (
 	safariSettleQuiet = "35"
 	safariLockGrace   = 4 * time.Second
 	safariOpenCap     = 20 * time.Second
-	safariOpenScript  = `on run {theWindow, theURL, show}
+	safariOpenScript  = `on run {theURL}
 	tell application "Safari"
 		if theURL is "" then
-			try
-				set wId to theWindow as integer
-				return (wId as text) & " " & (index of current tab of window id wId)
-			end try
 			if (count of windows) > 0 then
 				set wId to id of front window
 				return (wId as text) & " " & (index of current tab of front window)
 			end if
 		end if
-		try
-			set theTab to index of (make new tab at end of tabs of window id (theWindow as integer) with properties {URL:theURL})
-			if show is "1" then set current tab of window id (theWindow as integer) to tab theTab of window id (theWindow as integer)
-			return theWindow & " " & theTab
-		end try
 		set others to id of windows
 		make new document
 		repeat
@@ -63,9 +55,10 @@ const (
 	end tell
 end run`
 	safariEvalScript = `ObjC.import('Foundation')
-function run([window, tab, source]) {
+function run([window, tab, source, attached]) {
 	const safari = Application('Safari')
-	const page = safari.windows.byId(Number(window)).tabs[tab - 1]
+	const win = safari.windows.byId(Number(window))
+	const page = win.tabs[tab - 1]
 	const stdin = $.NSFileHandle.fileHandleWithStandardInput
 	const stdout = $.NSFileHandle.fileHandleWithStandardOutput
 	for (;;) {
@@ -79,14 +72,14 @@ function run([window, tab, source]) {
 		}
 		let reply
 		try {
+			if (attached === 'false' && win.tabs.length !== 1) throw Error('Safari tabs changed')
 			const req = JSON.parse(line)
-			if (req[0] === 'nav') {
-				const cur = String(page.url() || '')
-				if (req[1] && req[1] !== 'about:blank' && req[1] !== cur) {
-					try { safari.doJavaScript('window.stategraph = Object.assign(window.stategraph || {}, { gone: true })', { in: page }) } catch {}
-					page.url = req[1]
-				}
+			if (req.length === 2 && req[0] === 'nav') {
+				try { safari.doJavaScript('window.stategraph = Object.assign(window.stategraph || {}, { gone: true, goneAt: Date.now() })', { in: page }) } catch {}
+				page.url = req[1]
 				reply = JSON.stringify({ ok: true })
+			} else if (req.length === 2 && req[0] === 'evaluate') {
+				reply = safari.doJavaScript(req[1], { in: page })
 			} else {
 				reply = safari.doJavaScript('(' + source + ')(...' + JSON.stringify(req) + ')', { in: page })
 			}
@@ -99,12 +92,9 @@ function run([window, tab, source]) {
 )
 
 var (
-	safariMu     sync.Mutex
-	safariWindow string
-	safariPool   []*safari
-	safariOwned  int
-	SafariShow   = "1"
-	errLocked    = errors.New("Safari returned no page content; enable Safari > Develop > Allow JavaScript from Apple Events")
+	safariMu   sync.Mutex
+	safariPool *safari
+	errLocked  = errors.New("no Safari page content; enable Safari > Develop > Allow JavaScript from Apple Events")
 )
 
 type safari struct {
@@ -119,14 +109,13 @@ type safari struct {
 }
 
 type safariReply struct {
-	Error     string  `json:"error"`
-	Ready     bool    `json:"ready"`
-	OK        bool    `json:"ok"`
-	HasVal    bool    `json:"has_val"`
-	Checkable bool    `json:"checkable"`
-	Checked   bool    `json:"checked"`
-	X         float64 `json:"x"`
-	Y         float64 `json:"y"`
+	Error  string          `json:"error"`
+	Ready  bool            `json:"ready"`
+	OK     bool            `json:"ok"`
+	HasVal bool            `json:"has_val"`
+	Value  json.RawMessage `json:"value"`
+	X      float64         `json:"x"`
+	Y      float64         `json:"y"`
 	Screen
 }
 
@@ -134,11 +123,11 @@ func OpenSafari(ctx context.Context, targetURL string) (Driver, error) {
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	reuse := cmp.Or(os.Getenv("PANDAUSE_FRESH"), os.Getenv("STATEGRAPH_FRESH")) != "1" && cmp.Or(os.Getenv("PANDAUSE_REUSE_TAB"), os.Getenv("STATEGRAPH_REUSE_TAB")) != "0"
+	reuse := targetURL != "" && cmp.Or(os.Getenv("PANDAUSE_FRESH"), os.Getenv("STATEGRAPH_FRESH")) != "1" && cmp.Or(os.Getenv("PANDAUSE_REUSE_TAB"), os.Getenv("STATEGRAPH_REUSE_TAB")) != "0"
 	safariMu.Lock()
-	for reuse && len(safariPool) > 0 {
-		s := safariPool[len(safariPool)-1]
-		safariPool = safariPool[:len(safariPool)-1]
+	if reuse && safariPool != nil {
+		s := safariPool
+		safariPool = nil
 		safariMu.Unlock()
 		if _, err := s.call(ctx, "nav", targetURL); err == nil {
 			return s, nil
@@ -150,25 +139,15 @@ func OpenSafari(ctx context.Context, targetURL string) (Driver, error) {
 	defer safariMu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, safariOpenCap)
 	defer cancel()
-	show := SafariShow
-	if safariOwned > 0 {
-		show = "0"
-	}
-	out, err := osascript(ctx, safariOpenScript, safariWindow, targetURL, show)
+	out, err := osascript(ctx, safariOpenScript, targetURL)
 	if err != nil {
 		return nil, err
 	}
 	id, tab, _ := strings.Cut(out, " ")
-	safariWindow = id
-	helper := exec.Command("osascript", "-l", "JavaScript", "-e", safariEvalScript, id, tab, browserJS)
+	helper := exec.Command("osascript", "-l", "JavaScript", "-e", safariEvalScript, id, tab, browserJS, strconv.FormatBool(targetURL == ""))
 	stdin, _ := helper.StdinPipe()
 	stdout, _ := helper.StdoutPipe()
-	attached := targetURL == ""
-	own := !attached && reuse && safariOwned == 0
-	if own {
-		safariOwned++
-	}
-	return &safari{helper: helper, stdin: stdin, stdout: bufio.NewReader(stdout), winID: id, tabIdx: tab, reuse: own, attached: attached}, helper.Start()
+	return &safari{helper: helper, stdin: stdin, stdout: bufio.NewReader(stdout), winID: id, tabIdx: tab, reuse: reuse, attached: targetURL == ""}, helper.Start()
 }
 
 func osascript(ctx context.Context, script string, args ...string) (string, error) {
@@ -184,6 +163,8 @@ func osascript(ctx context.Context, script string, args ...string) (string, erro
 
 func (s *safari) call(ctx context.Context, args ...string) (safariReply, error) {
 	var r safariReply
+	ctx, cancel := context.WithTimeout(ctx, safariObserveCap)
+	defer cancel()
 	if ctx.Err() != nil {
 		return r, ctx.Err()
 	}
@@ -226,7 +207,9 @@ func (s *safari) Observe(ctx context.Context, wantImage bool) (Screen, error) {
 		}
 		if err == nil && page.Ready {
 			if wantImage {
-				page.ImagePNG = captureWindowPNG(ctx, "Safari")
+				if page.ImagePNG, err = s.Screenshot(ctx); err != nil {
+					slog.Warn("safari screenshot failed", "err", err)
+				}
 			}
 			return page.Screen, nil
 		}
@@ -265,35 +248,56 @@ func (s *safari) Eval(ctx context.Context, js string) (string, error) {
 	if src == "" {
 		src = defaultExtractJS
 	}
-	script := `on run {w, t, code}
-	tell application "Safari"
-		return do JavaScript code in tab (t as integer) of window id (w as integer)
-	end tell
-end run`
-	out, err := osascript(ctx, script, s.winID, s.tabIdx, wrapEvalJS(src, false, false))
-	if (err != nil || out == "") && src != defaultExtractJS {
-		out, err = osascript(ctx, script, s.winID, s.tabIdx, wrapEvalJS(src, false, true))
+	ctx, cancel := context.WithTimeout(ctx, safariObserveCap)
+	defer cancel()
+	key := "window.__pandause_" + rand.Text()
+	start := func(body bool) error {
+		_, err := s.call(ctx, "evaluate", wrapEvalJS(src, body)+".then(v => "+key+" = v); '{}'")
+		return err
 	}
+	err := start(false)
+	if err != nil && strings.Contains(err.Error(), "SyntaxError") {
+		err = start(true)
+	}
+	for err == nil {
+		page, e := s.call(ctx, "evaluate", "(() => {const v = "+key+"; delete "+key+"; return v || '{}'})()")
+		if e != nil {
+			return "", e
+		}
+		if page.OK {
+			return string(page.Value), nil
+		}
+		err = sleepCtx(ctx, safariSettlePoll)
+	}
+	return "", err
+}
+
+func (s *safari) Screenshot(ctx context.Context) ([]byte, error) {
+	file, err := os.CreateTemp("", "pandause-*.png")
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	return parseExtractReply(out)
+	file.Close()
+	defer os.Remove(file.Name())
+	_, err = osascript(ctx, `on run {w, t, fn}
+	tell application "Safari"
+		if (index of current tab of window id (w as integer)) is not (t as integer) then error "Safari tab changed"
+	end tell
+	do shell script "/usr/sbin/screencapture -xo -l " & (w as integer) & " " & quoted form of fn
+end run`, s.winID, s.tabIdx, file.Name())
+	if err != nil {
+		return nil, err
+	}
+	return os.ReadFile(file.Name())
 }
 
 func (s *safari) Close() error {
-	if s.reuse && !s.broken.Load() && s.helper != nil && s.helper.Process != nil {
+	if s.reuse && !s.broken.Load() {
 		safariMu.Lock()
-		safariPool = append(safariPool, s)
-		safariMu.Unlock()
-		return nil
-	}
-	if s.reuse {
-		safariMu.Lock()
-		if safariOwned > 0 {
-			safariOwned--
-		}
-		if s.broken.Load() {
-			safariWindow = ""
+		if safariPool == nil {
+			safariPool = s
+			safariMu.Unlock()
+			return nil
 		}
 		safariMu.Unlock()
 	}
@@ -308,7 +312,7 @@ func (s *safari) Close() error {
 		_, _ = osascript(ctx, `on run {w, t}
 	tell application "Safari"
 		try
-			close tab (t as integer) of window id (w as integer)
+			if (count tabs of window id (w as integer)) is 1 then close tab (t as integer) of window id (w as integer)
 		end try
 	end tell
 end run`, s.winID, s.tabIdx)
@@ -320,11 +324,9 @@ func CloseSafariPool() {
 	safariMu.Lock()
 	pool := safariPool
 	safariPool = nil
-	safariOwned = 0
 	safariMu.Unlock()
-	for _, s := range pool {
-		s.reuse = false
-		s.attached = true
-		_ = s.Close()
+	if pool != nil {
+		pool.reuse = false
+		_ = pool.Close()
 	}
 }

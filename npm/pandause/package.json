@@ -21,7 +21,6 @@
     "automation"
   ],
   "files": [
-    "bin",
-    "native"
+    "bin"
   ]
 }

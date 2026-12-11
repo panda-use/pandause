@@ -7,6 +7,8 @@ import (
 	"time"
 )
 
+var Version = "dev"
+
 type Rect struct {
 	X float64 `json:"x,omitempty"`
 	Y float64 `json:"y,omitempty"`
@@ -15,14 +17,15 @@ type Rect struct {
 }
 
 type Element struct {
-	Role    string   `json:"role"`
-	Label   string   `json:"label"`
-	Locator string   `json:"locator"`
-	Value   string   `json:"value,omitempty"`
-	Href    string   `json:"href,omitempty"`
-	Context string   `json:"context,omitempty"`
-	Actions []string `json:"actions,omitempty"`
-	Bounds  Rect     `json:"bounds,omitempty"`
+	Navigation string   `json:"navigation,omitempty"`
+	Role       string   `json:"role"`
+	Label      string   `json:"label"`
+	Locator    string   `json:"locator"`
+	Value      string   `json:"value,omitempty"`
+	Href       string   `json:"href,omitempty"`
+	Context    string   `json:"context,omitempty"`
+	Actions    []string `json:"actions,omitempty"`
+	Bounds     Rect     `json:"bounds,omitempty"`
 }
 
 type Screen struct {

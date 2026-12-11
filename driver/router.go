@@ -19,29 +19,33 @@ func Open(ctx context.Context, target Target) (Driver, error) {
 	if rawURL == "" && (strings.HasPrefix(app, "http://") || strings.HasPrefix(app, "https://")) {
 		rawURL = strings.TrimSpace(target.App)
 	}
-	isChrome := browser == "chrome" || app == "chrome" || app == "google chrome" || app == "com.google.chrome"
-	isSafari := browser == "safari" || app == "safari" || app == "com.apple.safari"
-	if strings.TrimSpace(cmp.Or(os.Getenv("PANDAUSE_CDP_URL"), os.Getenv("STATEGRAPH_CDP_URL"))) != "" && (rawURL != "" || browser != "" || isChrome || isSafari) {
+	switch browser {
+	case "chrome":
 		return OpenChrome(ctx, rawURL)
+	case "safari":
+		return OpenSafari(ctx, rawURL)
+	case "":
+	default:
+		return nil, fmt.Errorf("unsupported browser %q", browser)
 	}
 	pref := strings.ToLower(strings.TrimSpace(cmp.Or(os.Getenv("PANDAUSE_DRIVER"), os.Getenv("STATEGRAPH_DRIVER"))))
-	if browser == "" && rawURL == "" && (pref == "cua" || strings.TrimSpace(cmp.Or(os.Getenv("PANDAUSE_CUA_CMD"), os.Getenv("STATEGRAPH_CUA_CMD"))) != "") {
+	if rawURL == "" && (pref == "cua" || strings.TrimSpace(cmp.Or(os.Getenv("PANDAUSE_CUA_CMD"), os.Getenv("STATEGRAPH_CUA_CMD"))) != "") {
 		return OpenCua(ctx, target.App)
 	}
-	if base := strings.TrimRight(cmp.Or(os.Getenv("PANDAUSE_OSWORLD_URL"), os.Getenv("STATEGRAPH_OSWORLD_URL")), "/"); base != "" && browser == "" {
+	if base := strings.TrimRight(cmp.Or(os.Getenv("PANDAUSE_OSWORLD_URL"), os.Getenv("STATEGRAPH_OSWORLD_URL")), "/"); base != "" {
 		return OpenOSWorld(ctx, base, target.App)
 	}
-	if isChrome {
+	if app == "chrome" || app == "google chrome" || app == "com.google.chrome" {
 		return OpenChrome(ctx, rawURL)
 	}
-	if isSafari {
+	if app == "safari" || app == "com.apple.safari" {
 		return OpenSafari(ctx, rawURL)
 	}
 	if rawURL != "" {
 		if runtime.GOOS == "darwin" && strings.ToLower(strings.TrimSpace(cmp.Or(os.Getenv("PANDAUSE_BROWSER"), os.Getenv("STATEGRAPH_BROWSER")))) == "safari" {
 			return OpenSafari(ctx, rawURL)
 		}
-		if findChromeBinary() != "" || runtime.GOOS != "darwin" {
+		if cmp.Or(os.Getenv("PANDAUSE_CDP_URL"), os.Getenv("STATEGRAPH_CDP_URL")) != "" || findChromeBinary() != "" || runtime.GOOS != "darwin" {
 			return OpenChrome(ctx, rawURL)
 		}
 		return OpenSafari(ctx, rawURL)

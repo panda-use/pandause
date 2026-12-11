@@ -298,6 +298,33 @@ func AnchorLocator(loc string) string {
 	}))
 }
 
+func Origin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return strings.ToLower(u.Scheme + "://" + u.Host)
+}
+
+func Goal(name string, params map[string]string) string {
+	values := make([]string, 0, len(params))
+	for _, v := range params {
+		values = append(values, strings.TrimSpace(v))
+	}
+	slices.SortFunc(values, func(a, b string) int {
+		if len(a) == len(b) {
+			return strings.Compare(a, b)
+		}
+		return len(b) - len(a)
+	})
+	for _, v := range values {
+		if len(v) >= 2 && strings.Contains(strings.ToLower(name), strings.ToLower(v)) {
+			name = regexp.MustCompile("(?i)"+regexp.QuoteMeta(v)).ReplaceAllString(name, "_")
+		}
+	}
+	return SanitizeGoal(name)
+}
+
 func SanitizeGoal(name string) string {
 	s := strings.TrimSpace(name)
 	if s == "" {
@@ -486,7 +513,7 @@ func IsSafeTypeLiteral(s string) bool {
 
 func SanitizeRecipeStep(st RecipeStep, params map[string]string) RecipeStep {
 	out := RecipeStep{
-		Action:      strings.TrimSpace(st.Action),
+		Masked: st.Masked, Action: strings.TrimSpace(st.Action), Origin: Origin(st.Origin), Outcome: st.Outcome, Navigation: st.Navigation,
 		Role:        strings.TrimSpace(st.Role),
 		ParamSlot:   SlotKey(st.ParamSlot),
 		StateID:     st.StateID,
@@ -518,13 +545,13 @@ func SanitizeRecipeStep(st RecipeStep, params map[string]string) RecipeStep {
 	case "param_row":
 		out.Label = SanitizeLabel(st.Label, params)
 	default:
-		out.Locator = SanitizeLocator(st.Locator)
+		out.Locator = safeLocator(st.Locator, params)
 		out.Label = SanitizeLabel(st.Label, params)
 	}
 	switch out.Action {
 	case "type":
 		if out.ParamSlot == "" {
-			if v := strings.Trim(st.Input, " "); IsSafeTypeLiteral(v) && !hasPII(v) && !matchesAnyParam(v, params) {
+			if v := st.Input; IsSafeTypeLiteral(v) && !hasPII(v) && !matchesAnyParam(v, params) {
 				out.Input = v
 			}
 		}
@@ -544,7 +571,7 @@ func SanitizeRecipeStep(st RecipeStep, params map[string]string) RecipeStep {
 		out.DeltaY = st.DeltaY
 	case "drag":
 		if out.MatchBy != "point" && st.ToLocator != "" {
-			out.ToLocator = SanitizeLocator(st.ToLocator)
+			out.ToLocator = safeLocator(st.ToLocator, params)
 		}
 		if out.MatchBy == "point" || st.ToX > 0 || st.ToY > 0 {
 			out.ToX = math.Round(st.ToX*1000) / 1000
@@ -558,6 +585,16 @@ func SanitizeRecipeStep(st RecipeStep, params map[string]string) RecipeStep {
 	return out
 }
 
+func safeLocator(loc string, params map[string]string) string {
+	if strings.HasPrefix(loc, "loch:") {
+		return loc
+	}
+	if matchesAnyParam(loc, params) {
+		return "loch:" + Digest(loc)
+	}
+	return SanitizeLocator(loc)
+}
+
 func Anchors(els []driver.Element) []string {
 	anchors := make([]string, 0, len(els))
 	for _, e := range els {
@@ -565,15 +602,15 @@ func Anchors(els []driver.Element) []string {
 		if strings.HasPrefix(strings.TrimSpace(e.Locator), "pt:") && role != "textbox" {
 			role = "button"
 		}
-		anchors = append(anchors, role+":"+AnchorLocator(e.Locator))
+		anchors = append(anchors, role+":"+Digest(AnchorLocator(e.Locator)))
 	}
 	slices.Sort(anchors)
 	return slices.Compact(anchors)
 }
 
-func Fingerprint(els []driver.Element) string {
-	sum := sha256.Sum256([]byte(strings.Join(Anchors(els), "\n")))
-	return hex.EncodeToString(sum[:])
+func Digest(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(sum[:16])
 }
 
 func DHash(pngBytes []byte) string {

@@ -2,18 +2,15 @@ package driver
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
-	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 )
@@ -22,20 +19,18 @@ import (
 var macosSwift string
 
 var (
-	buildOnce     sync.Once
-	helperBin     string
-	buildErr      error
-	screenshotOff bool
-	screenshotMu  sync.Mutex
-	macPoolMu     sync.Mutex
-	macPool       *macProc
+	buildOnce sync.Once
+	helperBin string
+	buildErr  error
+	macPoolMu sync.Mutex
+	macPool   *macProc
 )
 
 type macProc struct {
 	cmd    *exec.Cmd
 	stdin  io.Writer
 	stdout *bufio.Reader
-	stderr bytes.Buffer
+	owner  *macos
 	mu     sync.Mutex
 	dead   atomic.Bool
 }
@@ -59,9 +54,6 @@ func resolveMacHelper() (string, error) {
 				dirs = append(dirs, filepath.Dir(real))
 			}
 		}
-		if cwd, err := os.Getwd(); err == nil {
-			dirs = append(dirs, cwd)
-		}
 		for _, d := range dirs {
 			cand := filepath.Join(d, "sg-macos")
 			if _, err := os.Stat(cand); err == nil {
@@ -75,7 +67,7 @@ func resolveMacHelper() (string, error) {
 			return
 		}
 		dir := filepath.Join(home, ".pandause")
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
 			buildErr = err
 			return
 		}
@@ -87,7 +79,7 @@ func resolveMacHelper() (string, error) {
 				return
 			}
 		}
-		if err := os.WriteFile(src, []byte(macosSwift), 0o644); err != nil {
+		if err := os.WriteFile(src, []byte(macosSwift), 0o600); err != nil {
 			buildErr = err
 			return
 		}
@@ -121,7 +113,6 @@ func sharedMacProc() (*macProc, error) {
 		return nil, err
 	}
 	p := &macProc{cmd: cmd, stdin: stdin, stdout: bufio.NewReaderSize(stdout, 4*1024*1024)}
-	cmd.Stderr = &p.stderr
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
@@ -158,6 +149,17 @@ func (m *macos) call(ctx context.Context, payload map[string]any) (macosReply, e
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return macosReply{}, err
+	}
+	switch payload["op"] {
+	case "observe":
+		p.owner = nil
+	case "act":
+		if p.owner != m {
+			return macosReply{}, errors.New("macOS observation expired, observe again")
+		}
+	}
 	var r macosReply
 	stop := context.AfterFunc(ctx, func() {
 		p.dead.Store(true)
@@ -166,6 +168,7 @@ func (m *macos) call(ctx context.Context, payload map[string]any) (macosReply, e
 		}
 	})
 	defer stop()
+	payload["background"] = cuaBackground()
 	raw, _ := json.Marshal(payload)
 	if _, err := p.stdin.Write(append(raw, '\n')); err != nil {
 		p.dead.Store(true)
@@ -177,9 +180,6 @@ func (m *macos) call(ctx context.Context, payload map[string]any) (macosReply, e
 	}
 	if err != nil {
 		p.dead.Store(true)
-		if detail := strings.TrimSpace(p.stderr.String()); detail != "" {
-			return r, errors.New(err.Error() + ": " + detail)
-		}
 		return r, err
 	}
 	if err := json.Unmarshal(line, &r); err != nil {
@@ -187,6 +187,9 @@ func (m *macos) call(ctx context.Context, payload map[string]any) (macosReply, e
 	}
 	if r.Error != "" {
 		return r, errors.New(r.Error)
+	}
+	if payload["op"] == "observe" {
+		p.owner = m
 	}
 	if r.ImageB64 != "" {
 		if img, err := base64.StdEncoding.DecodeString(r.ImageB64); err == nil {
@@ -237,24 +240,3 @@ func (m *macos) Act(ctx context.Context, a Action) error {
 }
 
 func (m *macos) Close() error { return nil }
-
-func captureWindowPNG(ctx context.Context, app string) []byte {
-	screenshotMu.Lock()
-	off := screenshotOff
-	screenshotMu.Unlock()
-	if off {
-		return nil
-	}
-	png, err := (&macos{app: app}).Screenshot(ctx)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil
-		}
-		screenshotMu.Lock()
-		screenshotOff = true
-		screenshotMu.Unlock()
-		slog.Warn("window screenshot disabled", "app", app, "err", err)
-		return nil
-	}
-	return png
-}

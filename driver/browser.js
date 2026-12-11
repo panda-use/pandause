@@ -39,9 +39,9 @@
     const lblRaw = lblEl ? norm(lblEl.textContent) : ''
     const lblText = lblEl && (hasWord(lblRaw) ? lblRaw : (attr(lblEl, 'aria-label') || lblEl.title))
     const radioId = el.type === 'radio' && el.id && !volatile(el.id) ? el.id : ''
-    const field = /^(input|select|textarea)$/.test(tag(el)) && (el.placeholder || el.title || radioId || el.name || attr(el, 'value'))
+    const field = /^(input|select|textarea)$/.test(tag(el)) && (el.placeholder || el.title || radioId || el.name || (/^(button|radio|checkbox)$/.test(role(el)) && attr(el, 'value')))
     const image = el.querySelector('img[alt],[aria-label]')
-    const candidates = [attr(el, 'aria-label'), referenced.join(' '), lblText, field, el.textContent, image && (image.alt || attr(image, 'aria-label')), el.title, lblRaw]
+    const candidates = [attr(el, 'aria-label'), referenced.join(' '), lblText, field, tag(el) !== 'textarea' && !el.isContentEditable && el.textContent, image && (image.alt || attr(image, 'aria-label')), el.title, lblRaw]
     let out = (candidates.map(norm).find(Boolean) || '').slice(0, 120)
     if (el.type === 'radio') {
       const legend = norm(el.closest('fieldset')?.querySelector('legend')?.textContent || '')
@@ -58,7 +58,7 @@
     try {
       const u = new URL(raw, location.href)
       const samePath = u.origin === location.origin && u.pathname === location.pathname
-      const rel = samePath ? u.search : (u.origin === location.origin ? u.pathname : u.hostname + u.pathname)
+      const rel = samePath ? '' : (u.origin === location.origin ? u.pathname : u.hostname + u.pathname)
       if (!rel || rel === '/') return ''
       return rel.slice(0, 40)
     } catch {
@@ -104,18 +104,21 @@
 
   function resolve(path) {
     if (!path) return null
-    if (!path.includes(' >>')) return document.querySelector(path)
     const parts = path.split(/ (>>>?) /)
     let root = document
     let el = null
     for (let i = 0; i < parts.length; i += 2) {
       if (!root) return null
-      el = root.querySelector(parts[i])
-      if (!el) return null
+      const matches = root.querySelectorAll(parts[i])
+      if (matches.length !== 1) return null
+      el = matches[0]
       const sep = parts[i + 1]
       if (sep === '>>>') root = el.shadowRoot
       else if (sep === '>>') root = el.contentDocument
     }
+    const observed = window.stategraph.controls?.get(path)
+    if (!observed || observed.node !== el || observed.type !== el.type || observed.role !== role(el) || observed.label !== label(el) || observed.href !== el.href) throw Error('control changed since observation')
+    if (observed.row && norm(observed.row.innerText || observed.row.textContent).slice(0, 240) !== observed.context) throw Error('row changed since observation')
     return el
   }
 
@@ -128,12 +131,14 @@
     }
     const typed = /^(textbox|searchbox|combobox)$/.test(role(el)) && el.value
     const states = {
+      masked: el.type === 'password',
+      sensitive: el.type === 'password' || /password|one-time-code|cc-(number|csc)|passcode|secret|token|card.?number|cvc|cvv/i.test([el.autocomplete, el.id, el.name].join(' ')),
       checked: el.checked || attr(el, 'aria-checked') === 'true',
       selected: el.selected || attr(el, 'aria-selected') === 'true',
       disabled: el.matches(':disabled') || attr(el, 'aria-disabled') === 'true',
       expanded: attr(el, 'aria-expanded') === 'true' || el.parentElement?.open && tag(el) === 'summary',
     }
-    return [...Object.keys(states).filter((state) => states[state]), typed || ''].join(' ').trim()
+    return [...Object.keys(states).filter((state) => states[state]), typed ? 'filled' : ''].join(' ').trim()
   }
 
   function actions(el) {
@@ -216,8 +221,8 @@
       const frame = win.frameElement
       if (!frame) break
       const fb = frame.getBoundingClientRect()
-      ox += fb.left
-      oy += fb.top
+      ox += fb.left + frame.clientLeft
+      oy += fb.top + frame.clientTop
       win = frame.ownerDocument?.defaultView
     }
     return { left: b.left + ox, top: b.top + oy, width: b.width, height: b.height, ox, oy }
@@ -231,8 +236,26 @@
       hit = inner
     }
     if (!hit) return false
-    if (target.contains(hit) || el.contains(hit)) return true
-    return [...(el.labels || [])].some((l) => l.contains(hit))
+    if (!target.contains(hit) && !el.contains(hit) && ![...(el.labels || [])].some((l) => l.contains(hit))) return false
+    const frame = doc.defaultView.frameElement
+    if (!frame) return true
+    const b = frame.getBoundingClientRect()
+    return hitOk(frame, frame, frame.ownerDocument, cx + b.left + frame.clientLeft, cy + b.top + frame.clientTop)
+  }
+
+  function pointFor(el) {
+    if (el.matches(':disabled') || el.closest('[aria-disabled="true"],[inert]')) throw Error('control disabled')
+    const target = clickTarget(el)
+    if (!target.checkVisibility({ visibilityProperty: true, opacityProperty: true })) throw Error('control hidden')
+    scrollIfNeeded(target)
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt) target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
+      const r = viewportRect(target)
+      const x = r.left + r.width / 2
+      const y = r.top + r.height / 2
+      if (r.width > 0 && r.height > 0 && hitOk(el, target, target.ownerDocument, x - r.ox, y - r.oy)) return { target, x, y }
+    }
+    throw Error('control is covered or not visible')
   }
 
   function markGone() {
@@ -313,13 +336,6 @@
   try {
     if (!window.stategraph?.pending) {
       window.stategraph = Object.assign({ pending: new Map(), left: 0 }, window.stategraph || {})
-      const dialog = (message, reply) => {
-        window.stategraph.dialog = norm(String(message))
-        return reply
-      }
-      window.alert = (message) => dialog(message)
-      window.confirm = (message) => dialog(message, true)
-      window.prompt = (message, fallback) => dialog(message, fallback || '')
       const origFetch = window.fetch
       if (origFetch) {
         window.fetch = (...args) => {
@@ -353,6 +369,7 @@
     if (op === 'boot') return '{}'
     if (op === 'observe') {
       if (!document.documentElement) return JSON.stringify({ ready: false })
+      if (Date.now() - window.stategraph.scanned < Number(input)) return '{"ready":false}'
       const rendered = (el) => {
         if (!el || el.closest('[aria-hidden="true"],[inert]')) return false
         if (!el.checkVisibility({ visibilityProperty: true })) return false
@@ -379,6 +396,9 @@
       const modal = [...document.querySelectorAll('[aria-modal=true],dialog:modal')].filter(visibleModal).pop()
       const scope = modal || document.documentElement
       const elements = []
+      const controls = new Map()
+      const paths = new Map()
+      const hasTarget = document.querySelector('base[target]')
       const texts = [scope.innerText || '']
       const rowTexts = new Map()
       const rowText = (node) => {
@@ -415,7 +435,7 @@
           }
           row = row || single
         }
-        return row ? rowText(row).slice(0, 240) : ''
+        return row
       }
       const collect = (root, prefix, offX, offY) => {
         const seen = new Set()
@@ -443,8 +463,16 @@
           }
           const href = compactHref(el, lbl)
           if (href) item.href = href
-          const ctx = rowContext(el)
-          if (ctx) item.context = ctx
+          const row = rowContext(el)
+          if (row) item.context = rowText(row).slice(0, 240)
+          controls.set(item.locator, { node: el, row, type: el.type, role: item.role, label: lbl, context: item.context, href: el.href })
+          if (item.role === 'link' && el.ownerDocument === document && !hasTarget && !el.onclick && el.matches('a[href]:not([download],[target],[ping],[onclick])') && /^https?:$/.test(el.protocol) && el.href === location.origin + el.pathname) {
+            if (paths.has(el.pathname)) delete paths.get(el.pathname).navigation
+            else {
+              paths.set(el.pathname, item)
+              item.navigation = el.pathname
+            }
+          }
           elements.push(item)
         }
         for (const el of root.querySelectorAll(actionable)) pushEl(el)
@@ -470,12 +498,12 @@
         }
       }
       collect(scope, '', 0, 0)
-      if (window.stategraph.dialog) elements.push({ role: 'dialog', label: window.stategraph.dialog.slice(0, 120), locator: 'html', value: '', actions: ['click'] })
       const listing = JSON.stringify([location.href, document.title, elements.map((e) => [e.role, e.label, e.locator, e.value])])
       const now = Date.now()
       const actedAt = window.stategraph.acted || 0
       const pendingVals = [...window.stategraph.pending.values()]
-      const waiting = pendingVals.some((v) => v.at >= actedAt && now - v.at < 450) || now - window.stategraph.left < 10000
+      const loading = scope.querySelector('[aria-busy=true]') || /^loading[.…! ]*$/i.test(texts[0].trim())
+      const waiting = loading || pendingVals.some((v) => v.at >= actedAt && now - v.at < 450) || now - window.stategraph.left < 10000
       const complete = document.readyState === 'complete'
       const loaded = complete || (document.readyState === 'interactive' && elements.length >= 10)
       const idle = location.href !== 'about:blank' && complete && !waiting
@@ -494,6 +522,8 @@
         window.stategraph.gone = false
       }
       const ready = force || (!window.stategraph.gone && (loadedOnly ? (location.href !== 'about:blank' && loaded) : (still >= quietMs && (now - window.stategraph.moved >= quietMs || still >= 250))))
+      window.stategraph.scanned = ready || !idle ? 0 : now
+      if (ready) window.stategraph.controls = controls
       const text = ready ? shown.split('\n').map((line) => norm(line).slice(0, 200)).filter(Boolean).slice(0, 600) : []
       const busy = pendingVals.some((v) => v.at >= actedAt && now - v.at < 4500)
       const mutating = pendingVals.some((v) => v.mut && v.at >= actedAt && now - v.at < 5000)
@@ -513,7 +543,7 @@
         ready,
         busy,
         mutating,
-        overlay: Boolean(modal || window.stategraph.dialog),
+        overlay: Boolean(modal),
         canvas,
         app: location.hostname.replace(/^www\./, '') || 'safari',
         url: location.href,
@@ -526,7 +556,7 @@
         text,
       })
     }
-    if (op !== 'observe' && op !== 'verify_toggle' && op !== 'commit_type') window.stategraph.clearArm?.()
+    if (op !== 'commit_type') window.stategraph.clearArm?.()
     if (op === 'open') {
       if (!/^https?:\/\//i.test(input)) return JSON.stringify({ error: 'not a web address ' + input })
       markGone()
@@ -535,7 +565,6 @@
     }
     if (op === 'hotkey') {
       window.stategraph.changed = window.stategraph.acted = Date.now()
-      window.stategraph.dialog = ''
       const target = document.activeElement || document.body
       const key = /^(enter|return)$/i.test(input) ? 'Enter' : input
       const codes = { Enter: 13, Escape: 27, Tab: 9, Backspace: 8, ArrowDown: 40, ArrowUp: 38 }
@@ -564,22 +593,9 @@
     }
     if (op === 'locate_point') {
       const el = resolve(locator)
-      if (!el) return JSON.stringify({ error: 'no element matches ' + locator })
+      if (!el) return JSON.stringify({ error: 'control missing or ambiguous' })
       window.stategraph.changed = window.stategraph.acted = Date.now()
-      window.stategraph.dialog = ''
-      const target = clickTarget(el)
-      scrollIfNeeded(target)
-      let r = viewportRect(target)
-      if (r.width <= 0 || r.height <= 0) return JSON.stringify({ ok: false })
-      let cx = r.left - r.ox + r.width / 2
-      let cy = r.top - r.oy + r.height / 2
-      if (!hitOk(el, target, target.ownerDocument || document, cx, cy)) {
-        target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
-        r = viewportRect(target)
-        cx = r.left - r.ox + r.width / 2
-        cy = r.top - r.oy + r.height / 2
-        if (!hitOk(el, target, target.ownerDocument || document, cx, cy)) return JSON.stringify({ ok: false })
-      }
+      const { target, x, y } = pointFor(el)
       if (input !== 'right_click') {
         const { mayNav, form, isSubmit } = navTarget(target)
         const listenClick = mayNav || isSubmit
@@ -602,32 +618,20 @@
           }
         }
       }
-      const checkable = tag(el) === 'input' && (el.type === 'checkbox' || el.type === 'radio')
-      return JSON.stringify({ ok: true, x: r.left + r.width / 2, y: r.top + r.height / 2, checkable, checked: checkable && Boolean(el.checked) })
-    }
-    if (op === 'verify_toggle') {
-      const el = resolve(locator)
-      if (el && !el.disabled && el.type === 'checkbox' && String(Boolean(el.checked)) === input) el.click()
-      else if (el && !el.disabled && el.type === 'radio' && input === 'false' && !el.checked) el.click()
-      return '{}'
+      return JSON.stringify({ ok: true, x, y })
     }
     const activeTarget = () => {
       let cur = document.activeElement
-      while (cur && cur.shadowRoot?.activeElement) cur = cur.shadowRoot.activeElement
+      while (cur?.shadowRoot?.activeElement || cur?.contentDocument?.activeElement) cur = cur.shadowRoot?.activeElement || cur.contentDocument.activeElement
       return cur && cur !== document.body && cur !== document.documentElement ? cur : null
     }
     if (op === 'commit_type') {
-      const cur = activeTarget()
-      const el = (cur && /^(input|textarea)$/.test(tag(cur)) ? cur : null) || (locator ? resolve(locator) : cur)
-      if (el) {
-        el.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
-        el.dispatchEvent(new Event('change', { bubbles: true }))
-      }
+      const el = locator ? resolve(locator) : activeTarget()
+      if (el) el.dispatchEvent(new Event('change', { bubbles: true }))
       return '{}'
     }
     if (op === 'prep_key') {
       window.stategraph.changed = window.stategraph.acted = Date.now()
-      window.stategraph.dialog = ''
       if (/^(enter|return)$/i.test(input)) {
         const form = document.activeElement?.form || document.activeElement?.closest?.('form')
         if (form) {
@@ -646,17 +650,15 @@
       if (!el) {
         if (!locator) {
           window.stategraph.changed = window.stategraph.acted = Date.now()
-          window.stategraph.dialog = ''
           return JSON.stringify({ ok: true, has_val: false })
         }
-        return JSON.stringify({ error: 'no element matches ' + locator })
+        return JSON.stringify({ error: 'control missing or ambiguous' })
       }
       if (el.readOnly) return JSON.stringify({ error: 'element is readonly' })
       if (el.isContentEditable) return JSON.stringify({ ok: false })
       if (!/^(input|textarea)$/.test(tag(el))) {
         if (!locator) {
           window.stategraph.changed = window.stategraph.acted = Date.now()
-          window.stategraph.dialog = ''
           return JSON.stringify({ ok: true, has_val: false })
         }
         return JSON.stringify({ ok: false })
@@ -665,44 +667,36 @@
         return JSON.stringify({ ok: false })
       }
       window.stategraph.changed = window.stategraph.acted = Date.now()
-      window.stategraph.dialog = ''
       if (input === 'select') {
-        const cur = activeTarget()
-        const t = cur && /^(input|textarea)$/.test(tag(cur)) ? cur : el
-        t.focus({ preventScroll: true })
-        if (t.select) t.select()
-        else document.execCommand('selectAll')
-        return JSON.stringify({ ok: true, has_val: String(t.value || '').length > 0 })
+        if (el !== activeTarget()) throw Error('focus moved away from input')
+        if (el.value) el.select()
+        return JSON.stringify({ ok: true, has_val: Boolean(el.value) })
       }
-      scrollIfNeeded(el)
-      const r = locator ? viewportRect(el) : null
-      const hit = Boolean(r && r.width > 0 && r.height > 0 && hitOk(el, el, el.ownerDocument || document, r.left - r.ox + r.width / 2, r.top - r.oy + r.height / 2))
-      el.focus({ preventScroll: true })
-      const hasVal = String(el.value || '').length > 0
-      if (hasVal && !hit) {
-        if (el.select) el.select()
-        else document.execCommand('selectAll')
+      if (locator) {
+        const { x, y } = pointFor(el)
+        return JSON.stringify({ ok: true, x, y })
       }
-      return JSON.stringify({ ok: true, has_val: hasVal, x: hit ? r.left + r.width / 2 : 0, y: hit ? r.top + r.height / 2 : 0 })
+      if (el.value) el.select()
+      return JSON.stringify({ ok: true, has_val: Boolean(el.value) })
     }
     const el = locator ? resolve(locator) : (op === 'type' ? activeTarget() : null)
-    if (!el) return JSON.stringify({ error: 'no element matches ' + locator })
+    if (!el) return JSON.stringify({ error: 'control missing or ambiguous' })
     window.stategraph.changed = window.stategraph.acted = Date.now()
-    window.stategraph.dialog = ''
-    scrollIfNeeded(el)
+    if (op !== 'scroll') pointFor(el)
     const low = norm(input).toLowerCase()
     const hash = input.startsWith('opth:') ? input.slice(5) : ''
-    const option = op === 'select' && [...(el.options || [])].find((c) => hash ? (fnv(c.textContent) === hash || fnv(c.value) === hash) : (c.value === input || norm(c.textContent) === input || norm(c.textContent).toLowerCase() === low))
+    const options = op === 'select' && [...(el.options || [])].filter((c) => hash ? (fnv(c.textContent) === hash || fnv(c.value) === hash) : (c.value === input || norm(c.textContent).toLowerCase() === low))
     if (op === 'click' || op === 'double_click' || op === 'right_click') click(clickTarget(el), op)
     else if (op === 'type' && el.isContentEditable) edit(el, input)
     else if (op === 'type' && el.readOnly) return JSON.stringify({ error: 'element is readonly' })
     else if (op === 'type') change(el, input)
-    else if (op === 'select' && option) change(el, option.value)
-    else if (op === 'select') return JSON.stringify({ error: 'no option ' + input })
+    else if (op === 'select' && options.length === 1 && !options[0].matches(':disabled')) change(el, options[0].value)
+    else if (op === 'select') return JSON.stringify({ error: 'option missing, disabled or ambiguous' })
     else if (op === 'scroll') el.scrollBy(0, Number(input) || 400)
     else if (op === 'drag') {
       const to = resolve(extra)
-      if (!to) return JSON.stringify({ error: 'no drop target ' + extra })
+      if (!to) return JSON.stringify({ error: 'drop target not found' })
+      pointFor(to)
       drag(el, to)
     } else return JSON.stringify({ error: 'unknown action ' + op })
     return '{}'
