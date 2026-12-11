@@ -165,7 +165,7 @@ func Render(s Screen) string {
 			showCtx = ctx
 			prevCtx = ctx
 		}
-		desc := describeElement(e, s.URL == "" || e.Label == "", false, showCtx)
+		desc := describeElement(e, s.URL == "" || e.Label == "" || strings.HasPrefix(e.Locator, "oopif:"), false, showCtx)
 		if e.Href != "" {
 			fmt.Fprintf(&b, "[%d] %s href=%.40q\n", i, desc, e.Href)
 		} else {

@@ -26,6 +26,7 @@ var (
 	piiSSN         = regexp.MustCompile(`\b\d{3}-\d{2}-\d{4}\b`)
 	piiCurrency    = regexp.MustCompile(`[$€£¥]\s*\d[\d.,]*`)
 	piiUUID        = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+	pathTokenID    = regexp.MustCompile(`(?i)^(?:[\w-]{21}|[0-7][0-9A-HJKMNP-TV-Z]{25})$`)
 	piiHex         = regexp.MustCompile(`(?i)\b[0-9a-f]{12,}\b`)
 	piiLongNum     = regexp.MustCompile(`\d{5,}`)
 	piiNumber      = regexp.MustCompile(`[$€£¥]?\d[\d.,:/\-]*`)
@@ -352,6 +353,21 @@ func SanitizeURL(raw string) string {
 
 func isUnsafeURLSeg(seg string, params map[string]string) bool {
 	return strings.ContainsAny(seg, " \t\r\n?#") || hasPII(seg) || piiMixedID.MatchString(seg) || isDynamicID(seg) || matchesAnyParam(seg, params)
+}
+
+func MutationEndpoint(endpoint string, params map[string]string) string {
+	method, path, ok := strings.Cut(endpoint, " ")
+	if !ok || !strings.HasPrefix(path, "/") {
+		return ""
+	}
+	path, _, _ = strings.Cut(path, "?")
+	segments := strings.Split(path, "/")
+	for i, seg := range segments {
+		if isUnsafeURLSeg(strings.TrimSuffix(seg, "#"), params) || pathTokenID.MatchString(seg) {
+			segments[i] = "#"
+		}
+	}
+	return method + " " + strings.Join(segments, "/")
 }
 
 func SanitizeStepURL(raw string, params map[string]string) string {

@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/panda-use/pandause/driver"
 	"github.com/panda-use/pandause/graph"
@@ -14,20 +15,49 @@ var numbers = regexp.MustCompile(`[0-9]+`)
 
 func (a actionEffect) rowOutcome(after driver.Screen) string {
 	before, row, frame := a.before, a.target.Context, graph.Frame(a.target.Locator)
-	if row == "" || before.URL == "" || before.URL != after.URL {
+	if row == "" || row == a.target.Label || before.URL == "" || before.URL != after.URL {
 		return ""
 	}
+	unchanged := slices.ContainsFunc(after.Elements, func(el driver.Element) bool {
+		return el.Context == row && el.Label == a.target.Label && el.Role == a.target.Role && graph.Frame(el.Locator) == frame
+	})
+	capped := func(s string) bool { return len(s) >= 240 && len(utf16.Encode([]rune(s))) == 240 }
+	truncated := capped(row)
+	canReplace := a.target.Label != "" && strings.Count(row, a.target.Label) == 1
 	for _, el := range after.Elements {
-		if el.Role != "button" || el.Label == "" || len(el.Context) < len(row) || graph.Frame(el.Locator) != frame {
+		if el.Role != "button" || el.Label == "" || el.Context == "" || (unchanged && el.Context != row) || graph.Frame(el.Locator) != frame {
 			continue
 		}
 		i := 0
-		for i < len(row) && el.Context[i] == row[i] {
+		for i < len(row) && i < len(el.Context) && el.Context[i] == row[i] {
 			i++
 		}
 		added, ok := strings.CutSuffix(el.Context[i:], row[i:])
+		identity := row
+		if !ok && canReplace {
+			replaced := strings.Replace(row, a.target.Label, el.Label, 1)
+			ok = replaced == el.Context || (truncated && strings.HasPrefix(el.Context, replaced))
+			added = "label"
+		}
+		if !ok && capped(el.Context) {
+			for j := 1; j <= len(el.Context)/2; j++ {
+				if strings.HasPrefix(row, el.Context[j:]) {
+					added, identity, ok = el.Context[:j], el.Context[j:], true
+					break
+				}
+			}
+		}
 		if !ok || slices.ContainsFunc(before.Elements, func(old driver.Element) bool {
-			return old.Context == row && old.Role == el.Role && old.Label == el.Label && graph.Frame(old.Locator) == frame
+			if old.Role != el.Role || graph.Frame(old.Locator) != frame {
+				return false
+			}
+			if old.Context == row {
+				if old.Locator == a.target.Locator && el.Locator == old.Locator && el.Context != row {
+					return false
+				}
+				return old.Label == el.Label || (old.Label == a.target.Label && old.Locator != a.target.Locator)
+			}
+			return old.Context == el.Context || (identity != row && strings.HasPrefix(old.Context, identity))
 		}) {
 			continue
 		}
@@ -64,11 +94,16 @@ func captureEffect(screen driver.Screen, act driver.Action) actionEffect {
 	return effect
 }
 
-func (a actionEffect) network(after driver.Screen) string {
-	if after.MutSeq == a.before.MutSeq || after.MutEndpoint == "" || after.MutStatus/100 != 2 {
+func (s *session) networkOutcome() string {
+	after := s.screen
+	if after.MutSeq == s.effect.before.MutSeq || after.MutStatus/100 != 2 {
 		return ""
 	}
-	return "net:" + graph.Digest(after.MutOrigin+"\x00"+after.MutEndpoint)
+	endpoint := graph.MutationEndpoint(after.MutEndpoint, s.params)
+	if endpoint == "" {
+		return ""
+	}
+	return "net:" + graph.Digest(after.MutOrigin+"\x00"+endpoint)
 }
 
 func (a actionEffect) element(after driver.Screen) string {
@@ -139,7 +174,7 @@ func (s *session) learnOutcome(step graph.RecipeStep) string {
 	if !commitAction(step.Action) || a.before.URL == "" || s.screen.Overlay || graph.Origin(s.screen.URL) != step.Origin {
 		return ""
 	}
-	if net := a.network(s.screen); net != "" {
+	if net := s.networkOutcome(); net != "" {
 		return net
 	}
 	if step.MatchBy == "param_row" {
@@ -174,7 +209,7 @@ func (s *session) matchesOutcome(expected string) bool {
 	}
 	switch {
 	case strings.HasPrefix(expected, "net:"):
-		return a.network(s.screen) == expected
+		return s.networkOutcome() == expected
 	case strings.HasPrefix(expected, "row:"), strings.HasPrefix(expected, "el:row:"):
 		return a.rowOutcome(s.screen) == strings.TrimPrefix(expected, "el:")
 	case strings.HasPrefix(expected, "el:"):

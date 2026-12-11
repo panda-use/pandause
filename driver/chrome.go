@@ -100,28 +100,27 @@ func wrapEvalJS(src string, body bool) string {
 }
 
 type chromeFrame struct {
-	sid, id, world, scriptID, owner, origin, prefix string
+	sid, id, world, scriptID, owner, host, origin, prefix string
 }
 
 type chromeCDP struct {
-	site         string
-	baseURL      string
-	targetID     string
-	contextID    string
-	sessionID    string
-	reuseTab     bool
-	attached     bool
-	dialog       *chromeDialog
-	scriptID     string
-	frames       []*chromeFrame
-	worlds       bool
-	active       *chromeFrame
-	activeOrigin string
-	conn         *websocket.Conn
-	mu           sync.Mutex
-	seq          int64
-	broken       bool
-	closed       bool
+	site      string
+	baseURL   string
+	targetID  string
+	contextID string
+	sessionID string
+	reuseTab  bool
+	attached  bool
+	dialog    *chromeDialog
+	scriptID  string
+	frames    []*chromeFrame
+	worlds    bool
+	active    *chromeFrame
+	conn      *websocket.Conn
+	mu        sync.Mutex
+	seq       int64
+	broken    bool
+	closed    bool
 }
 
 func OpenChrome(ctx context.Context, targetURL string) (Driver, error) {
@@ -570,6 +569,13 @@ func (c *chromeCDP) rpcLocked(ctx context.Context, method string, params map[str
 	return c.sendSession(ctx, c.sessionID, method, params)
 }
 
+func (c *chromeCDP) detachFrames(match func(*chromeFrame) bool) {
+	c.frames = slices.DeleteFunc(c.frames, match)
+	if c.active != nil && match(c.active) {
+		c.active = nil
+	}
+}
+
 func (c *chromeCDP) sendSession(ctx context.Context, sid, method string, params map[string]any) (json.RawMessage, error) {
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -650,7 +656,7 @@ func (c *chromeCDP) sendSession(ctx context.Context, sid, method string, params 
 		case "Runtime.executionContextDestroyed", "Runtime.executionContextsCleared":
 			var ev struct{ ExecutionContextUniqueID string }
 			if reply.SessionID == c.sessionID && json.Unmarshal(reply.Params, &ev) == nil {
-				c.frames = slices.DeleteFunc(c.frames, func(f *chromeFrame) bool {
+				c.detachFrames(func(f *chromeFrame) bool {
 					return f.world != "" && (reply.Method == "Runtime.executionContextsCleared" || f.world == ev.ExecutionContextUniqueID)
 				})
 			}
@@ -665,9 +671,10 @@ func (c *chromeCDP) sendSession(ctx context.Context, sid, method string, params 
 			if ev.TargetInfo.Type == "iframe" {
 				c.frames = append(c.frames, &chromeFrame{sid: ev.SessionID, id: ev.TargetInfo.TargetID})
 			} else {
-				c.frames = slices.DeleteFunc(c.frames, func(f *chromeFrame) bool { return f.sid == ev.SessionID })
+				c.detachFrames(func(f *chromeFrame) bool { return f.sid == ev.SessionID })
 			}
 		case "Page.javascriptDialogOpening":
+			c.active = nil
 			c.dialog = &chromeDialog{session: reply.SessionID}
 			if err := json.Unmarshal(reply.Params, c.dialog); err != nil {
 				return fail(err)
@@ -676,12 +683,19 @@ func (c *chromeCDP) sendSession(ctx context.Context, sid, method string, params 
 		case "Page.javascriptDialogClosed":
 			c.dialog = nil
 		case "Page.frameNavigated":
-			if reply.SessionID == c.sessionID {
-				c.scriptID = ""
-			} else {
-				for _, f := range c.frames {
-					if f.sid == reply.SessionID {
-						f.scriptID = ""
+			var ev struct{ Frame struct{ ID string } }
+			if json.Unmarshal(reply.Params, &ev) != nil {
+				continue
+			}
+			top := ev.Frame.ID == c.targetID
+			if top {
+				c.scriptID, c.active = "", nil
+			}
+			for _, f := range c.frames {
+				if top || f.id == ev.Frame.ID {
+					f.scriptID, f.owner, f.prefix = "", "", ""
+					if f == c.active {
+						c.active = nil
 					}
 				}
 			}
@@ -779,7 +793,7 @@ func (c *chromeCDP) eval(ctx context.Context, args ...string) (safariReply, erro
 				f = frame
 			}
 		}
-		if f == nil || f.scriptID == "" {
+		if f == nil || f.scriptID == "" || f.owner == "" || c.scriptID == "" {
 			return safariReply{}, errors.New("frame changed since observation")
 		}
 		args[1] = strings.TrimPrefix(args[1], f.prefix)
@@ -790,7 +804,7 @@ func (c *chromeCDP) eval(ctx context.Context, args ...string) (safariReply, erro
 			args[3] = strings.TrimPrefix(args[3], f.prefix)
 		}
 		switch args[0] {
-		case "select", "type", "drag":
+		case "select", "type", "drag", "scroll":
 			pt, err := c.evalScript(ctx, f, []string{"locate_point", args[1], "right_click"})
 			if err != nil {
 				return safariReply{}, err
@@ -799,11 +813,13 @@ func (c *chromeCDP) eval(ctx context.Context, args ...string) (safariReply, erro
 				return safariReply{}, err
 			}
 		}
-		c.active, c.activeOrigin = f, f.origin
 		r, err := c.evalScript(ctx, f, args)
 		if err == nil && (r.X != 0 || r.Y != 0) {
 			pt, e := c.frameRect(ctx, f, Rect{X: r.X, Y: r.Y})
 			r.X, r.Y, err = pt.X, pt.Y, e
+		}
+		if err == nil && f.scriptID != "" && slices.Contains(c.frames, f) {
+			c.active = f
 		}
 		return r, err
 	}
@@ -811,7 +827,7 @@ func (c *chromeCDP) eval(ctx context.Context, args ...string) (safariReply, erro
 		c.active = nil
 	}
 	page, err := c.evalScript(ctx, nil, args)
-	if err == nil && page.Ready && (page.CrossFrames || c.active != nil) {
+	if err == nil && (page.CrossFrames || page.Ready && c.active != nil) {
 		err = c.observeFrames(ctx, &page, args[2])
 	}
 	return page, err
@@ -863,6 +879,9 @@ func (c *chromeCDP) evalScript(ctx context.Context, f *chromeFrame, args []strin
 	}))
 	if err != nil {
 		*scriptID = ""
+		if f != nil {
+			f.owner = ""
+		}
 		return r, err
 	}
 	if val == "" {
@@ -881,6 +900,9 @@ func (c *chromeCDP) evalScript(ctx context.Context, f *chromeFrame, args []strin
 }
 
 func (c *chromeCDP) frameRect(ctx context.Context, f *chromeFrame, point any) (Rect, error) {
+	if c.scriptID == "" {
+		return Rect{}, errors.New("page changed since observation")
+	}
 	if f.owner == "" {
 		raw, err := c.rpcLocked(ctx, "DOM.getFrameOwner", map[string]any{"frameId": f.id})
 		if err != nil {
@@ -905,16 +927,20 @@ func (c *chromeCDP) frameRect(ctx context.Context, f *chromeFrame, point any) (R
 			}
 		}
 	}
+	if c.scriptID == "" || f.owner == "" {
+		return Rect{}, errors.New("frame changed since observation")
+	}
 	val, _, err := evalResult(c.rpcLocked(ctx, "Runtime.callFunctionOn", map[string]any{
 		"objectId": c.scriptID, "functionDeclaration": "function(frame, point) {return this('frame',frame,point)}",
 		"arguments": []any{map[string]any{"objectId": f.owner}, map[string]any{"value": point}}, "returnByValue": true,
 	}))
 	if err != nil {
+		f.owner = ""
 		return Rect{}, err
 	}
 	var result struct {
 		Rect
-		Error string
+		Locator, Error string
 	}
 	if err := json.Unmarshal([]byte(val), &result); err != nil {
 		return Rect{}, err
@@ -922,14 +948,16 @@ func (c *chromeCDP) frameRect(ctx context.Context, f *chromeFrame, point any) (R
 	if result.Error != "" {
 		return Rect{}, errors.New(result.Error)
 	}
+	if result.Locator == "" || point != nil && f.host != result.Locator {
+		return Rect{}, errors.New("frame changed since observation")
+	}
+	f.host = result.Locator
 	return result.Rect, nil
 }
 
 func (c *chromeCDP) observeFrames(ctx context.Context, page *safariReply, quiet string) error {
-	if c.active != nil {
-		page.MutStatus, page.MutEndpoint, page.MutOrigin, page.MutSeq = -1, "", "", 0
-	}
 	if !page.CrossFrames || page.Overlay {
+		c.active = nil
 		return nil
 	}
 	if !c.worlds {
@@ -938,7 +966,9 @@ func (c *chromeCDP) observeFrames(ctx context.Context, page *safariReply, quiet 
 		}
 		c.worlds = true
 	}
+	var selected *safariReply
 	for _, f := range slices.Clone(c.frames) {
+		previous := f.prefix
 		f.prefix = ""
 		rect, err := c.frameRect(ctx, f, nil)
 		if err != nil {
@@ -948,7 +978,7 @@ func (c *chromeCDP) observeFrames(ctx context.Context, page *safariReply, quiet 
 			continue
 		}
 		wait := "0"
-		if f == c.active {
+		if f == c.active || previous == "" {
 			wait = quiet
 		}
 		child, err := c.evalScript(ctx, f, []string{"observe", "", wait})
@@ -956,12 +986,12 @@ func (c *chromeCDP) observeFrames(ctx context.Context, page *safariReply, quiet 
 			if c.dialog != nil {
 				return c.dialog
 			}
-			if f == c.active {
-				page.Ready = false
-			}
 			continue
 		}
 		if !child.Ready {
+			if f == c.active {
+				f.prefix = previous
+			}
 			page.Ready = false
 			continue
 		}
@@ -970,7 +1000,7 @@ func (c *chromeCDP) observeFrames(ctx context.Context, page *safariReply, quiet 
 			continue
 		}
 		f.origin = u.Scheme + "://" + u.Host
-		hash := sha256.Sum256([]byte(f.origin))
+		hash := sha256.Sum256([]byte(f.origin + "\x00" + f.host))
 		f.prefix = fmt.Sprintf("oopif:%x >> ", hash[:16])
 		for _, el := range child.Elements {
 			el.Locator, el.Navigation = f.prefix+el.Locator, ""
@@ -981,11 +1011,18 @@ func (c *chromeCDP) observeFrames(ctx context.Context, page *safariReply, quiet 
 		}
 		page.Text = append(page.Text, child.Text...)
 		page.Overlay = page.Overlay || child.Overlay
-		if f == c.active && f.origin == c.activeOrigin {
-			page.MutStatus, page.MutEndpoint, page.MutSeq = child.MutStatus, child.MutEndpoint, child.MutSeq
-			page.MutOrigin = child.MutOrigin
-			page.Busy, page.Mutating = child.Busy, child.Mutating
+		if f == c.active && f.prefix == previous {
+			selected = &child
 		}
+	}
+	if page.Ready && (selected == nil || page.Overlay) {
+		c.active = nil
+	}
+	if c.active != nil && selected != nil && page.MutStatus >= 0 && page.MutStatus < 400 {
+		page.MutStatus, page.MutEndpoint, page.MutSeq = selected.MutStatus, selected.MutEndpoint, selected.MutSeq
+		page.MutOrigin = selected.MutOrigin
+		page.Busy = page.Busy || selected.Busy
+		page.Mutating = page.Mutating || selected.Mutating
 	}
 	return nil
 }

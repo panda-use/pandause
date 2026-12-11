@@ -383,15 +383,25 @@
       const el = locator
       if (el.ownerDocument !== document || el.contentDocument) throw Error('frame is not a direct cross-origin child')
       if (!el.isConnected || el.closest('[aria-hidden=true],[inert]') || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || !el.clientWidth || !el.clientHeight) throw Error('frame unavailable')
-      if (input) scrollIfNeeded(el)
+      const root = el.getRootNode()
+      const title = attr(el, 'title')
+      const titled = 'iframe[title=' + quote(title) + ']'
+      let path = anchor(el, root)
+      if ((!path || path.startsWith('iframe[name=')) && title && !/[\r\n]/.test(title) && !volatile(title) && unique(titled, root)) path = titled
+      path ||= locate(el, root)
+      for (let host = root.host; host; host = host.getRootNode().host) path = locate(host, host.getRootNode()) + ' >>> ' + path
+      if (input) {
+        window.stategraph.begin()
+        scrollIfNeeded(el)
+      }
       const b = viewportRect(el)
       const sx = b.width / el.offsetWidth
       const sy = b.height / el.offsetHeight
       const x = b.left + (el.clientLeft + (input?.x || 0)) * sx
       const y = b.top + (el.clientTop + (input?.y || 0)) * sy
-      if (!input) return JSON.stringify({ x: x / innerWidth, y: y / innerHeight, w: el.clientWidth * sx / innerWidth, h: el.clientHeight * sy / innerHeight })
+      if (!input) return JSON.stringify({ locator: path, x: x / innerWidth, y: y / innerHeight, w: el.clientWidth * sx / innerWidth, h: el.clientHeight * sy / innerHeight })
       if (!hitOk(el, el, el.ownerDocument, x - b.ox, y - b.oy)) throw Error('frame is covered')
-      return JSON.stringify({ x, y })
+      return JSON.stringify({ locator: path, x, y })
     }
     if (op === 'observe') {
       if (!document.documentElement) return JSON.stringify({ ready: false })
