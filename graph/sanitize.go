@@ -2,6 +2,7 @@ package graph
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -25,6 +26,7 @@ var (
 	piiSSN         = regexp.MustCompile(`\b\d{3}-\d{2}-\d{4}\b`)
 	piiCurrency    = regexp.MustCompile(`[$€£¥]\s*\d[\d.,]*`)
 	piiUUID        = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+	pathTokenID    = regexp.MustCompile(`(?i)^(?:[\w-]{21}|[0-7][0-9A-HJKMNP-TV-Z]{25})$`)
 	piiHex         = regexp.MustCompile(`(?i)\b[0-9a-f]{12,}\b`)
 	piiLongNum     = regexp.MustCompile(`\d{5,}`)
 	piiNumber      = regexp.MustCompile(`[$€£¥]?\d[\d.,:/\-]*`)
@@ -157,6 +159,9 @@ func cleanLocPart(s string) string {
 
 func SanitizeLocator(loc string) string {
 	loc = strings.TrimSpace(loc)
+	if frame := Frame(loc); frame != "" {
+		return frame + SanitizeLocator(strings.TrimPrefix(loc, frame))
+	}
 	if strings.HasPrefix(loc, "ocrh:") {
 		return loc
 	}
@@ -298,6 +303,33 @@ func AnchorLocator(loc string) string {
 	}))
 }
 
+func Origin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return strings.ToLower(u.Scheme + "://" + u.Host)
+}
+
+func Goal(name string, params map[string]string) string {
+	values := make([]string, 0, len(params))
+	for _, v := range params {
+		values = append(values, strings.TrimSpace(v))
+	}
+	slices.SortFunc(values, func(a, b string) int {
+		if len(a) == len(b) {
+			return strings.Compare(a, b)
+		}
+		return len(b) - len(a)
+	})
+	for _, v := range values {
+		if len(v) >= 2 && strings.Contains(strings.ToLower(name), strings.ToLower(v)) {
+			name = regexp.MustCompile("(?i)"+regexp.QuoteMeta(v)).ReplaceAllString(name, "_")
+		}
+	}
+	return SanitizeGoal(name)
+}
+
 func SanitizeGoal(name string) string {
 	s := strings.TrimSpace(name)
 	if s == "" {
@@ -321,6 +353,21 @@ func SanitizeURL(raw string) string {
 
 func isUnsafeURLSeg(seg string, params map[string]string) bool {
 	return strings.ContainsAny(seg, " \t\r\n?#") || hasPII(seg) || piiMixedID.MatchString(seg) || isDynamicID(seg) || matchesAnyParam(seg, params)
+}
+
+func MutationEndpoint(endpoint string, params map[string]string) string {
+	method, path, ok := strings.Cut(endpoint, " ")
+	if !ok || !strings.HasPrefix(path, "/") {
+		return ""
+	}
+	path, _, _ = strings.Cut(path, "?")
+	segments := strings.Split(path, "/")
+	for i, seg := range segments {
+		if isUnsafeURLSeg(strings.TrimSuffix(seg, "#"), params) || pathTokenID.MatchString(seg) {
+			segments[i] = "#"
+		}
+	}
+	return method + " " + strings.Join(segments, "/")
 }
 
 func SanitizeStepURL(raw string, params map[string]string) string {
@@ -484,9 +531,21 @@ func IsSafeTypeLiteral(s string) bool {
 	return !strings.ContainsAny(v, " \t\r\n") && (strings.HasPrefix(low, "chrome://") || strings.HasPrefix(low, "about:"))
 }
 
+func Frame(loc string) string {
+	if strings.HasPrefix(loc, "oopif:") {
+		if frame, _, ok := strings.Cut(loc, " >> "); ok && len(frame) == len("oopif:")+32 {
+			if _, err := hex.DecodeString(frame[len("oopif:"):]); err == nil {
+				return frame + " >> "
+			}
+		}
+	}
+	return ""
+}
+
 func SanitizeRecipeStep(st RecipeStep, params map[string]string) RecipeStep {
 	out := RecipeStep{
-		Action:      strings.TrimSpace(st.Action),
+		Frame:  Frame(cmp.Or(st.Frame, st.Locator)),
+		Masked: st.Masked, Action: strings.TrimSpace(st.Action), Origin: Origin(st.Origin), Outcome: st.Outcome, Navigation: st.Navigation,
 		Role:        strings.TrimSpace(st.Role),
 		ParamSlot:   SlotKey(st.ParamSlot),
 		StateID:     st.StateID,
@@ -518,13 +577,13 @@ func SanitizeRecipeStep(st RecipeStep, params map[string]string) RecipeStep {
 	case "param_row":
 		out.Label = SanitizeLabel(st.Label, params)
 	default:
-		out.Locator = SanitizeLocator(st.Locator)
+		out.Locator = safeLocator(st.Locator, params)
 		out.Label = SanitizeLabel(st.Label, params)
 	}
 	switch out.Action {
 	case "type":
 		if out.ParamSlot == "" {
-			if v := strings.Trim(st.Input, " "); IsSafeTypeLiteral(v) && !hasPII(v) && !matchesAnyParam(v, params) {
+			if v := st.Input; IsSafeTypeLiteral(v) && !hasPII(v) && !matchesAnyParam(v, params) {
 				out.Input = v
 			}
 		}
@@ -544,7 +603,7 @@ func SanitizeRecipeStep(st RecipeStep, params map[string]string) RecipeStep {
 		out.DeltaY = st.DeltaY
 	case "drag":
 		if out.MatchBy != "point" && st.ToLocator != "" {
-			out.ToLocator = SanitizeLocator(st.ToLocator)
+			out.ToLocator = safeLocator(st.ToLocator, params)
 		}
 		if out.MatchBy == "point" || st.ToX > 0 || st.ToY > 0 {
 			out.ToX = math.Round(st.ToX*1000) / 1000
@@ -558,6 +617,16 @@ func SanitizeRecipeStep(st RecipeStep, params map[string]string) RecipeStep {
 	return out
 }
 
+func safeLocator(loc string, params map[string]string) string {
+	if strings.HasPrefix(loc, "loch:") {
+		return loc
+	}
+	if matchesAnyParam(loc, params) {
+		return "loch:" + Digest(loc)
+	}
+	return SanitizeLocator(loc)
+}
+
 func Anchors(els []driver.Element) []string {
 	anchors := make([]string, 0, len(els))
 	for _, e := range els {
@@ -565,15 +634,15 @@ func Anchors(els []driver.Element) []string {
 		if strings.HasPrefix(strings.TrimSpace(e.Locator), "pt:") && role != "textbox" {
 			role = "button"
 		}
-		anchors = append(anchors, role+":"+AnchorLocator(e.Locator))
+		anchors = append(anchors, role+":"+Digest(AnchorLocator(e.Locator)))
 	}
 	slices.Sort(anchors)
 	return slices.Compact(anchors)
 }
 
-func Fingerprint(els []driver.Element) string {
-	sum := sha256.Sum256([]byte(strings.Join(Anchors(els), "\n")))
-	return hex.EncodeToString(sum[:])
+func Digest(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(sum[:16])
 }
 
 func DHash(pngBytes []byte) string {

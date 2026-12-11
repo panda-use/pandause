@@ -7,6 +7,8 @@ import (
 	"time"
 )
 
+var Version = "dev"
+
 type Rect struct {
 	X float64 `json:"x,omitempty"`
 	Y float64 `json:"y,omitempty"`
@@ -15,33 +17,39 @@ type Rect struct {
 }
 
 type Element struct {
-	Role    string   `json:"role"`
-	Label   string   `json:"label"`
-	Locator string   `json:"locator"`
-	Value   string   `json:"value,omitempty"`
-	Href    string   `json:"href,omitempty"`
-	Context string   `json:"context,omitempty"`
-	Actions []string `json:"actions,omitempty"`
-	Bounds  Rect     `json:"bounds,omitempty"`
+	Navigation string   `json:"navigation,omitempty"`
+	Role       string   `json:"role"`
+	Label      string   `json:"label"`
+	Locator    string   `json:"locator"`
+	Value      string   `json:"value,omitempty"`
+	Href       string   `json:"href,omitempty"`
+	Context    string   `json:"context,omitempty"`
+	Actions    []string `json:"actions,omitempty"`
+	Bounds     Rect     `json:"bounds,omitempty"`
 }
 
 type Screen struct {
-	App        string    `json:"app"`
-	Window     string    `json:"window,omitempty"`
-	URL        string    `json:"url,omitempty"`
-	Title      string    `json:"title,omitempty"`
-	Status     int       `json:"status,omitempty"`
-	Busy       bool      `json:"busy,omitempty"`
-	Mutating   bool      `json:"mutating,omitempty"`
-	Overlay    bool      `json:"overlay,omitempty"`
-	Canvas     bool      `json:"canvas,omitempty"`
-	ScrollY    int       `json:"scroll_y,omitempty"`
-	ScrollH    int       `json:"scroll_h,omitempty"`
-	ViewportH  int       `json:"viewport_h,omitempty"`
-	ObservedAt string    `json:"observed_at,omitempty"`
-	Elements   []Element `json:"elements"`
-	Text       []string  `json:"text,omitempty"`
-	ImagePNG   []byte    `json:"-"`
+	App         string    `json:"app"`
+	Window      string    `json:"window,omitempty"`
+	URL         string    `json:"url,omitempty"`
+	Title       string    `json:"title,omitempty"`
+	Status      int       `json:"status,omitempty"`
+	MutOrigin   string    `json:"mut_origin,omitempty"`
+	MutStatus   int       `json:"mut_status,omitempty"`
+	MutEndpoint string    `json:"mut_endpoint,omitempty"`
+	MutSeq      int64     `json:"mut_seq,omitempty"`
+	DHash       string    `json:"dhash,omitempty"`
+	Busy        bool      `json:"busy,omitempty"`
+	Mutating    bool      `json:"mutating,omitempty"`
+	Overlay     bool      `json:"overlay,omitempty"`
+	Canvas      bool      `json:"canvas,omitempty"`
+	ScrollY     int       `json:"scroll_y,omitempty"`
+	ScrollH     int       `json:"scroll_h,omitempty"`
+	ViewportH   int       `json:"viewport_h,omitempty"`
+	ObservedAt  string    `json:"observed_at,omitempty"`
+	Elements    []Element `json:"elements"`
+	Text        []string  `json:"text,omitempty"`
+	ImagePNG    []byte    `json:"-"`
 }
 
 type Action struct {
@@ -128,6 +136,9 @@ func RenderHeader(s Screen) string {
 	if s.URL != "" {
 		fmt.Fprintf(&b, " url %.300q", s.URL)
 	}
+	if s.MutStatus != 0 {
+		fmt.Fprintf(&b, " mut_status %d", s.MutStatus)
+	}
 	if s.ScrollH > 0 {
 		seen := min(s.ScrollY+s.ViewportH, s.ScrollH)
 		fmt.Fprintf(&b, " scroll %d/%d (%d%%)", s.ScrollY, s.ScrollH, seen*100/s.ScrollH)
@@ -154,7 +165,7 @@ func Render(s Screen) string {
 			showCtx = ctx
 			prevCtx = ctx
 		}
-		desc := describeElement(e, s.URL == "" || e.Label == "", false, showCtx)
+		desc := describeElement(e, s.URL == "" || e.Label == "" || strings.HasPrefix(e.Locator, "oopif:"), false, showCtx)
 		if e.Href != "" {
 			fmt.Fprintf(&b, "[%d] %s href=%.40q\n", i, desc, e.Href)
 		} else {

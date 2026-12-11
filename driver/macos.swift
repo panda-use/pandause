@@ -24,6 +24,7 @@ struct ElementOut: Codable {
     var value: String
     var actions: [String]
     var bounds: RectOut
+    var context: String?
 }
 
 struct ScreenOut: Codable {
@@ -36,12 +37,14 @@ struct ScreenOut: Codable {
     var text: [String]
     var image_b64: String?
     var error: String?
+    var dhash: String?
 }
 
 struct RequestIn: Codable {
     var op: String
     var app: String?
     var want_image: Bool?
+    var background: Bool?
     var kind: String?
     var locator: String?
     var input: String?
@@ -62,7 +65,9 @@ var cachedElements = [String: AXUIElement]()
 var cachedFrames = [String: CGRect]()
 var lastWindowFrame = CGRect(x: 0, y: 0, width: 1280, height: 800)
 var lastPID: pid_t = 0
-var lastAppQuery = ""
+var lastWindow: AXUIElement?
+var lastSheet: AXUIElement?
+var lastAXFrame: CGRect?
 var lastSparse = false
 
 let batchAttrs: [CFString] = [
@@ -101,8 +106,9 @@ func findApp(_ query: String) -> NSRunningApplication? {
     return apps.first(where: { ($0.bundleIdentifier?.lowercased().contains(q) ?? false) || ($0.localizedName?.lowercased().contains(q) ?? false) })
 }
 
-func launchOrFind(_ query: String) -> NSRunningApplication? {
+func launchOrFind(_ query: String, background: Bool? = nil) -> NSRunningApplication? {
     if let app = findApp(query) { return app }
+    if background == true { return nil }
     guard !query.isEmpty else { return NSWorkspace.shared.frontmostApplication }
     let candidates = [
         "/Applications/\(query).app",
@@ -202,9 +208,54 @@ func pngFromCGImage(_ img: CGImage) -> Data? {
     return data as Data
 }
 
+func dHash(_ img: CGImage) -> String? {
+    let w = img.width, h = img.height, size = img.bitsPerPixel / 8
+    guard w >= 17, h >= 16, img.bitsPerComponent == 8, size == 3 || size == 4,
+          img.colorSpace?.model == .rgb, let data = img.dataProvider?.data,
+          CFDataGetLength(data) >= img.bytesPerRow * h, let pixels = CFDataGetBytePtr(data) else { return nil }
+    defer { withExtendedLifetime(data) {} }
+    let first = img.alphaInfo == .premultipliedFirst || img.alphaInfo == .first || img.alphaInfo == .noneSkipFirst
+    let little = img.bitmapInfo.contains(.byteOrder32Little)
+    let step = little ? -1 : 1
+    let red = (little ? size - 1 : 0) + (first ? step : 0)
+    let alpha = first == little ? size - 1 : 0
+    let premultiplied = img.alphaInfo == .premultipliedFirst || img.alphaInfo == .premultipliedLast
+    let hasAlpha = premultiplied || img.alphaInfo == .first || img.alphaInfo == .last
+    var raw = [UInt8](repeating: 0, count: 32)
+    for row in 0..<16 {
+        let y0 = row * h / 16, y1 = (row + 1) * h / 16
+        var previous = 0
+        for col in 0..<17 {
+            let x0 = col * w / 17, x1 = (col + 1) * w / 17
+            var sum = 0, count = 0
+            for y in stride(from: y0, to: y1, by: max(1, (y1 - y0) / 4)) {
+                for x in stride(from: x0, to: x1, by: max(1, (x1 - x0) / 4)) {
+                    let p = pixels + y * img.bytesPerRow + x * size
+                    let a = hasAlpha ? Int(p[alpha]) : 255
+                    func channel(_ offset: Int) -> Int {
+                        let c = Int(p[offset])
+                        if a == 255 { return c * 257 }
+                        if a == 0 { return 0 }
+                        return (premultiplied ? (c * 255 + a / 2) / a : c) * 257 * a / 255
+                    }
+                    sum += (channel(red) * 299 + channel(red + step) * 587 + channel(red + 2 * step) * 114) >> 18
+                    count += 1
+                }
+            }
+            let current = sum / count
+            if previous > current {
+                let bit = row * 16 + col - 1
+                raw[bit / 8] |= 1 << (bit % 8)
+            }
+            previous = current
+        }
+    }
+    return raw.map { String(format: "%02x", $0) }.joined()
+}
+
 func fallbackCaptureWindow(_ winID: CGWindowID) -> (CGImage?, Data?) {
     guard winID != 0 else { return (nil, nil) }
-    let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("sg-\(ProcessInfo.processInfo.processIdentifier)-\(winID).png")
+    let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("\(UUID()).png")
     defer { try? FileManager.default.removeItem(at: tmp) }
     let proc = Process()
     proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
@@ -227,8 +278,9 @@ func captureWindow(_ winID: CGWindowID, pid: pid_t, needPNG: Bool) -> (CGImage?,
     Task {
         defer { done = true }
         guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) else { return }
-        let target = content.windows.first(where: { winID != 0 && $0.windowID == winID })
-            ?? content.windows.first(where: { $0.owningApplication?.processID == pid && $0.frame.width > 80 && $0.frame.height > 80 })
+        let target = content.windows.first {
+            $0.owningApplication?.processID == pid && (winID == 0 ? $0.frame.width > 80 && $0.frame.height > 80 : $0.windowID == winID)
+        }
         guard let win = target, win.frame.width > 0, win.frame.height > 0 else { return }
         scFrame = win.frame
         let filter = SCContentFilter(desktopIndependentWindow: win)
@@ -251,42 +303,64 @@ func captureWindow(_ winID: CGWindowID, pid: pid_t, needPNG: Bool) -> (CGImage?,
     return (img, data, scFrame)
 }
 
-func ocrKeypoints(_ img: CGImage, winFrame: CGRect) -> ([ElementOut], [String]) {
+func ocrKeypoints(_ img: CGImage, winFrame: CGRect, hidden: [CGRect]) -> ([ElementOut], [String]) {
     let req = VNRecognizeTextRequest()
     req.recognitionLevel = .fast
     req.usesLanguageCorrection = false
     let handler = VNImageRequestHandler(cgImage: img, options: [:])
     try? handler.perform([req])
-    var items = [(ny: Double, nx: Double, nw: Double, nh: Double, label: String)]()
+    var items = [(box: CGRect, label: String)]()
     for obs in (req.results ?? []) {
         guard let cand = obs.topCandidates(1).first else { continue }
         let label = cleanText(cand.string)
         if label.isEmpty { continue }
         let bb = obs.boundingBox
-        let nx = Double(bb.origin.x)
-        let ny = Double(1.0 - bb.origin.y - bb.size.height)
-        if ny < 0.045 { continue }
-        items.append((ny, nx, Double(bb.size.width), Double(bb.size.height), label))
+        let box = CGRect(x: bb.minX, y: 1 - bb.maxY, width: bb.width, height: bb.height)
+        if box.minY < 0.045 || hidden.contains(where: { $0.intersects(box) }) { continue }
+        items.append((box, label))
     }
-    items.sort { abs($0.ny - $1.ny) > 0.012 ? $0.ny < $1.ny : $0.nx < $1.nx }
+    items.sort { $0.box.minY < $1.box.minY }
+    var lines = [(box: CGRect, labels: [(box: CGRect, label: String)])]()
+    for item in items {
+        if let last = lines.last, last.box.maxY > item.box.midY {
+            let i = lines.count - 1
+            lines[i].box = last.box.union(item.box)
+            lines[i].labels.append(item)
+        } else {
+            lines.append((item.box, [item]))
+        }
+    }
     var els = [ElementOut]()
     var texts = [String]()
     var seenLoc = [String: Int]()
-    for it in items {
-        texts.append(String(it.label.prefix(200)))
-        let zone = "\(Int(it.nx * 3))_\(Int(it.ny * 3))"
-        let baseLoc = "ocr:\(it.label.prefix(40).lowercased())@\(zone)"
-        let count = (seenLoc[baseLoc] ?? 0) + 1
-        seenLoc[baseLoc] = count
-        let loc = count == 1 ? baseLoc : "\(baseLoc)#\(count)"
-        let rect = RectOut(x: it.nx, y: it.ny, w: it.nw, h: it.nh)
-        cachedFrames[loc] = CGRect(
-            x: winFrame.origin.x + it.nx * winFrame.width,
-            y: winFrame.origin.y + it.ny * winFrame.height,
-            width: it.nw * winFrame.width,
-            height: it.nh * winFrame.height
-        )
-        els.append(ElementOut(role: "ocr", label: String(it.label.prefix(120)), locator: loc, value: "", actions: ["click"], bounds: rect))
+    var start = 0
+    for i in lines.indices {
+        let line = lines[i]
+        for (box, label) in line.labels.sorted(by: { $0.box.minX < $1.box.minX }) {
+            texts.append(String(label.prefix(200)))
+            let zone = "\(Int(box.minX * 3))_\(Int(box.minY * 3))"
+            let baseLoc = "ocr:\(label.prefix(40).lowercased())@\(zone)"
+            let count = (seenLoc[baseLoc] ?? 0) + 1
+            seenLoc[baseLoc] = count
+            let loc = count == 1 ? baseLoc : "\(baseLoc)#\(count)"
+            let rect = RectOut(x: box.minX, y: box.minY, w: box.width, h: box.height)
+            cachedFrames[loc] = CGRect(x: winFrame.minX + box.minX * winFrame.width, y: winFrame.minY + box.minY * winFrame.height,
+                                       width: box.width * winFrame.width, height: box.height * winFrame.height)
+            els.append(ElementOut(role: "ocr", label: String(label.prefix(120)), locator: loc, value: "", actions: ["click"], bounds: rect))
+        }
+        if i + 1 < lines.count {
+            let next = lines[i + 1]
+            let gap = next.box.minY - line.box.maxY
+            if gap < min(0.018, line.box.height) && next.box.maxY - els[start].bounds.y < 0.14 &&
+                abs(next.box.minX - line.box.minX) < 0.08 && min(next.labels.count, line.labels.count) == 1 {
+                continue
+            }
+        }
+        if els.count - start > 1 {
+            let context = String(texts[start...].joined(separator: " ").prefix(240))
+            for idx in start..<els.count { els[idx].context = context }
+        }
+        start = els.count
     }
     return (els, texts)
 }
@@ -298,8 +372,14 @@ func primaryWindow(_ appEl: AXUIElement) -> AXUIElement? {
     return (copyAttr(appEl, kAXWindowsAttribute as CFString) as? [AXUIElement])?.first
 }
 
+func frameOf(_ el: AXUIElement) -> CGRect? {
+    guard let origin = axPoint(copyAttr(el, kAXPositionAttribute as CFString)),
+          let size = axSize(copyAttr(el, kAXSizeAttribute as CFString)), size.width > 0, size.height > 0 else { return nil }
+    return CGRect(origin: origin, size: size)
+}
+
 func screenshot(_ req: RequestIn) -> [String: String] {
-    guard let app = launchOrFind(req.app ?? "") else {
+    guard let app = launchOrFind(req.app ?? "", background: req.background) else {
         return ["error": "application not found: \(req.app ?? "")"]
     }
     let pid = app.processIdentifier
@@ -326,12 +406,11 @@ func observe(_ req: RequestIn) -> ScreenOut {
     guard AXIsProcessTrusted() else {
         return ScreenOut(app: req.app ?? "", window: "", title: "", overlay: false, canvas: false, elements: [], text: [], image_b64: nil, error: "macOS Accessibility permission required: grant access in System Settings > Privacy & Security > Accessibility")
     }
-    guard let app = launchOrFind(req.app ?? "") else {
+    guard let app = launchOrFind(req.app ?? "", background: req.background) else {
         return ScreenOut(app: req.app ?? "", window: "", title: "", overlay: false, canvas: false, elements: [], text: [], image_b64: nil, error: "application not found: \(req.app ?? "")")
     }
     let pid = app.processIdentifier
     lastPID = pid
-    lastAppQuery = req.app ?? ""
     let appName = app.bundleIdentifier ?? app.localizedName ?? (req.app ?? "")
     let appEl = AXUIElementCreateApplication(pid)
     enableAXIfNeeded(appEl, pid: pid)
@@ -340,9 +419,11 @@ func observe(_ req: RequestIn) -> ScreenOut {
         return ScreenOut(app: appName, window: "", title: "", overlay: false, canvas: false, elements: [], text: [], image_b64: nil, error: "no window for \(appName)")
     }
 
+    lastWindow = window
+    lastSheet = (copyAttr(window, "AXSheets" as CFString) as? [AXUIElement])?.last
     var scope = window
     var overlay = false
-    if let sheets = copyAttr(window, "AXSheets" as CFString) as? [AXUIElement], let sheet = sheets.last {
+    if let sheet = lastSheet {
         scope = sheet
         overlay = true
     } else if let sub = copyAttr(window, kAXSubroleAttribute as CFString) as? String, sub == "AXDialog" || sub == "AXSystemDialog" || sub == "AXSheet" {
@@ -352,9 +433,8 @@ func observe(_ req: RequestIn) -> ScreenOut {
     let title = cleanText(copyAttr(scope, kAXTitleAttribute as CFString) as? String ?? copyAttr(window, kAXTitleAttribute as CFString) as? String)
     var winID: CGWindowID = 0
     _ = _AXUIElementGetWindow(window, &winID)
-    let wPos = axPoint(copyAttr(window, kAXPositionAttribute as CFString)) ?? .zero
-    let wSize = axSize(copyAttr(window, kAXSizeAttribute as CFString)) ?? CGSize(width: 1280, height: 800)
-    let winFrame = CGRect(origin: wPos, size: CGSize(width: max(1, wSize.width), height: max(1, wSize.height)))
+    lastAXFrame = frameOf(window)
+    let winFrame = lastAXFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
     lastWindowFrame = winFrame
 
     cachedElements.removeAll()
@@ -362,6 +442,7 @@ func observe(_ req: RequestIn) -> ScreenOut {
     var elements = [ElementOut]()
     var texts = [String]()
     var visited = 0
+    var hasSecureInput = false
     let maxNodes = 1200
     let maxDepth = 20
 
@@ -372,12 +453,14 @@ func observe(_ req: RequestIn) -> ScreenOut {
         let rawRole = (vals[0] as? String) ?? ""
         if rawRole.isEmpty { return }
         let subrole = (vals[1] as? String) ?? ""
+        if subrole == "AXSecureTextField" { hasSecureInput = true }
         let axTitle = cleanText(vals[2] as? String)
         let axDesc = cleanText(vals[3] as? String)
         let axPh = cleanText(vals[4] as? String)
         let axID = cleanText(vals[5] as? String)
         let axHelp = cleanText(vals[6] as? String)
         let valStr: String = {
+            if subrole == "AXSecureTextField" { return "" }
             if let s = vals[7] as? String { return cleanText(s) }
             if let n = vals[7] as? NSNumber { return n.stringValue }
             return ""
@@ -392,25 +475,34 @@ func observe(_ req: RequestIn) -> ScreenOut {
         let role = shortRole(subrole == "AXSwitch" ? "AXSwitch" : rawRole)
         let label = [axTitle, axDesc, axPh, axHelp].first(where: { !$0.isEmpty }) ?? ""
 
-        if rawRole == "AXStaticText" {
-            let t = valStr.isEmpty ? label : valStr
-            if !t.isEmpty && texts.count < 250 { texts.append(String(t.prefix(200))) }
+        let first = elements.count, textStart = texts.count
+        let row = rawRole == "AXRow" || rawRole == "AXCell"
+        if rawRole == "AXStaticText" || row {
+            let t = row || valStr.isEmpty ? label : valStr
+            if !t.isEmpty { texts.append(String(t.prefix(200))) }
         }
 
         let seg = axID.isEmpty ? (label.isEmpty ? "\(rawRole)#\(sibling)" : "\(rawRole)[\(label.prefix(40))]") : "id:\(axID)"
-        let nextPath = axID.isEmpty ? (path.isEmpty ? seg : "\(path)>\(seg)") : seg
+        var nextPath = axID.isEmpty ? (path.isEmpty ? seg : "\(path)>\(seg)") : seg
 
         let rawActs = axActions(el)
         let acts = mapActions(rawActs, role: role)
         let isActionable = !acts.isEmpty && role != "window" && role != "application" && role != "group" && role != "splitgroup"
 
         if isActionable {
+            let base = nextPath
+            var count = 1
+            while cachedElements[nextPath] != nil {
+                count += 1
+                nextPath = "\(base)#\(count)"
+            }
             var states = [String]()
             if !enabled { states.append("disabled") }
             if selected { states.append("selected") }
             if expanded { states.append("expanded") }
             if (role == "checkbox" || role == "switch" || role == "radio") && (valStr == "1" || valStr == "true") { states.append("checked") }
-            if role == "textbox" && !valStr.isEmpty { states.append(valStr) }
+            if subrole == "AXSecureTextField" { states.append("masked sensitive") }
+            if role == "textbox" && !valStr.isEmpty { states.append("filled") }
             var rect = RectOut(x: 0, y: 0, w: 0, h: 0)
             if let p = pos, let s = size, s.width > 0, s.height > 0 {
                 let f = CGRect(origin: p, size: s)
@@ -433,15 +525,24 @@ func observe(_ req: RequestIn) -> ScreenOut {
             ))
         }
 
+        if role == "textbox" { return }
         let collapsed = (rawRole == "AXGroup" || rawRole == "AXScrollArea") && axID.isEmpty && label.isEmpty
         for (idx, child) in children.enumerated() {
             walk(child, depth: collapsed ? depth : depth + 1, path: collapsed ? path : nextPath, sibling: idx)
         }
+        if row && textStart < texts.count && !elements[first...].contains(where: { $0.value.contains("sensitive") }) {
+            let context = String(texts[textStart...].joined(separator: " ").prefix(240))
+            for idx in first..<elements.count where context != elements[idx].label {
+                elements[idx].context = context
+            }
+        }
     }
 
     walk(scope, depth: 0, path: "", sibling: 0)
+    if texts.count > 250 { texts.removeSubrange(250...) }
 
     var imgB64: String? = nil
+    var dhash: String?
     let contentCount = elements.filter { $0.bounds.y >= 0.06 && $0.bounds.h > 0 }.count
     let sparse = contentCount < 3
     lastSparse = sparse
@@ -453,8 +554,9 @@ func observe(_ req: RequestIn) -> ScreenOut {
         if let f = scFrame, f.width > 0, f.height > 0 {
             lastWindowFrame = f
         }
-        if sparse, let img = cgImg {
-            var (ocrEls, ocrTexts) = ocrKeypoints(img, winFrame: lastWindowFrame)
+        if sparse, !hasSecureInput, let img = cgImg {
+            let hidden = elements.filter { $0.role == "textbox" }.map { CGRect(x: $0.bounds.x, y: $0.bounds.y, width: $0.bounds.w, height: $0.bounds.h) }
+            var (ocrEls, ocrTexts) = ocrKeypoints(img, winFrame: lastWindowFrame, hidden: hidden)
             for _ in 0..<2 where ocrEls.isEmpty {
                 Thread.sleep(forTimeInterval: 0.35)
                 let (nextImg, nextPNG, nextFrame) = captureWindow(winID, pid: pid, needPNG: false)
@@ -464,18 +566,19 @@ func observe(_ req: RequestIn) -> ScreenOut {
                 guard let nextImg = nextImg else { continue }
                 cgImg = nextImg
                 pngData = nextPNG
-                (ocrEls, ocrTexts) = ocrKeypoints(nextImg, winFrame: lastWindowFrame)
+                (ocrEls, ocrTexts) = ocrKeypoints(nextImg, winFrame: lastWindowFrame, hidden: hidden)
             }
             elements.append(contentsOf: ocrEls)
             if texts.isEmpty { texts = ocrTexts }
         }
+        dhash = cgImg.flatMap(dHash)
         if wantImage, let data = pngData ?? cgImg.flatMap(pngFromCGImage) {
             imgB64 = data.base64EncodedString()
         } else if wantImage && !CGPreflightScreenCaptureAccess() {
             return ScreenOut(app: appName, window: String(winID), title: title, overlay: overlay, canvas: sparse, elements: elements, text: texts, image_b64: nil, error: "macOS Screen Recording permission required: grant access in System Settings > Privacy & Security > Screen & System Audio Recording")
         }
     }
-    return ScreenOut(app: appName, window: String(winID), title: title, overlay: overlay, canvas: sparse, elements: elements, text: texts, image_b64: imgB64, error: nil)
+    return ScreenOut(app: appName, window: String(winID), title: title, overlay: overlay, canvas: sparse, elements: elements, text: texts, image_b64: imgB64, error: nil, dhash: dhash)
 }
 
 func restoreCursor(_ saved: CGPoint?) {
@@ -484,43 +587,28 @@ func restoreCursor(_ saved: CGPoint?) {
     CGAssociateMouseAndMouseCursorPosition(1)
 }
 
-func focusApp(_ query: String?) {
-    let q = query ?? ""
-    if (lastPID == 0 || (!q.isEmpty && q != lastAppQuery)), let app = launchOrFind(q) {
-        lastPID = app.processIdentifier
-        lastAppQuery = q
-    }
-    guard lastPID != 0 else { return }
+func windowCurrent(_ app: AXUIElement) -> Bool {
+    guard let win = primaryWindow(app), win == lastWindow, frameOf(win) == lastAXFrame else { return false }
+    return (copyAttr(win, "AXSheets" as CFString) as? [AXUIElement])?.last == lastSheet
+}
+
+func focusApp(_ app: AXUIElement) -> Bool {
+    guard let win = lastWindow else { return false }
     NSRunningApplication(processIdentifier: lastPID)?.activate()
-    let appEl = AXUIElementCreateApplication(lastPID)
-    AXUIElementSetAttributeValue(appEl, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-    if let wins = copyAttr(appEl, kAXWindowsAttribute as CFString) as? [AXUIElement], let w = wins.first {
-        AXUIElementPerformAction(w, kAXRaiseAction as CFString)
-        if !lastSparse, let p = axPoint(copyAttr(w, kAXPositionAttribute as CFString)), let s = axSize(copyAttr(w, kAXSizeAttribute as CFString)), s.width > 0, s.height > 0 {
-            lastWindowFrame = CGRect(origin: p, size: s)
-        }
-    }
+    AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+    AXUIElementPerformAction(win, kAXRaiseAction as CFString)
     Thread.sleep(forTimeInterval: 0.05)
+    return copyAttr(app, kAXFrontmostAttribute as CFString) as? Bool == true && windowCurrent(app)
 }
 
-func parsePt(_ loc: String?) -> CGPoint? {
-    guard let loc = loc, loc.hasPrefix("pt:") else { return nil }
-    let parts = loc.dropFirst(3).split(separator: ",")
-    guard parts.count == 2, let x = Double(parts[0]), let y = Double(parts[1]) else { return nil }
-    return CGPoint(x: lastWindowFrame.origin.x + x * lastWindowFrame.width, y: lastWindowFrame.origin.y + y * lastWindowFrame.height)
-}
-
-func pointFor(_ req: RequestIn) -> CGPoint? {
-    if let loc = req.locator, let f = cachedFrames[loc] {
+func pointFor(_ locator: String?, _ x: Double?, _ y: Double?) -> CGPoint? {
+    if let loc = locator, !loc.isEmpty && !loc.hasPrefix("pt:") {
+        guard let f = cachedFrames[loc] else { return nil }
+        if let el = cachedElements[loc], frameOf(el) != f { return nil }
         return CGPoint(x: f.midX, y: f.midY)
     }
-    if let pt = parsePt(req.locator) {
-        return pt
-    }
-    if let x = req.x, let y = req.y, x > 0 || y > 0 {
-        return CGPoint(x: lastWindowFrame.origin.x + x * lastWindowFrame.width, y: lastWindowFrame.origin.y + y * lastWindowFrame.height)
-    }
-    return nil
+    guard let x, let y, x > 0 || y > 0, (0...1).contains(x), (0...1).contains(y) else { return nil }
+    return CGPoint(x: lastWindowFrame.origin.x + x * lastWindowFrame.width, y: lastWindowFrame.origin.y + y * lastWindowFrame.height)
 }
 
 func postClick(_ p: CGPoint, kind: String) {
@@ -559,7 +647,7 @@ func postType(_ text: String) {
     }
 }
 
-func postHotkey(_ combo: String) {
+func postHotkey(_ combo: String) -> Bool {
     let parts = combo.lowercased().split(separator: "+").map { String($0) }
     var flags = CGEventFlags()
     var keyStr = ""
@@ -569,10 +657,12 @@ func postHotkey(_ combo: String) {
         case "ctrl", "control": flags.insert(.maskControl)
         case "alt", "opt", "option": flags.insert(.maskAlternate)
         case "shift": flags.insert(.maskShift)
-        default: keyStr = p
+        default:
+            if !keyStr.isEmpty { return false }
+            keyStr = p
         }
     }
-    guard let code = keyMap[keyStr] else { return }
+    guard let code = keyMap[keyStr] else { return false }
     let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true)
     let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false)
     down?.flags = flags
@@ -580,34 +670,59 @@ func postHotkey(_ combo: String) {
     down?.post(tap: .cghidEventTap)
     Thread.sleep(forTimeInterval: 0.02)
     up?.post(tap: .cghidEventTap)
+    return true
 }
 
 func act(_ req: RequestIn) -> [String: String] {
-    let kind = req.kind ?? "click"
+    let kind = req.kind ?? ""
     let loc = req.locator ?? ""
+    let background = req.background == true
     if kind == "open" {
-        _ = launchOrFind(req.input ?? req.app ?? "")
+        guard !background, let name = req.input, !name.isEmpty, launchOrFind(name) != nil else {
+            return ["error": "cannot open application"]
+        }
         return [:]
     }
+    guard ["click", "double_click", "triple_click", "right_click", "hover", "type", "hotkey", "drag", "scroll"].contains(kind) else {
+        return ["error": "unsupported macOS action"]
+    }
+    let app = AXUIElementCreateApplication(lastPID)
+    guard windowCurrent(app) else { return ["error": "window changed, observe again"] }
+    if let el = cachedElements[loc] {
+        guard copyAttr(el, kAXRoleAttribute as CFString) != nil,
+              (copyAttr(el, kAXEnabledAttribute as CFString) as? Bool) != false else {
+            return ["error": "element unavailable"]
+        }
+        if kind == "click", axActions(el).contains("AXPress") {
+            guard AXUIElementPerformAction(el, kAXPressAction as CFString) == .success else {
+                return ["error": "accessibility press failed"]
+            }
+            return [:]
+        }
+        if kind == "type", AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, (req.input ?? "") as CFTypeRef) == .success {
+            return [:]
+        }
+    }
+    guard !background else { return ["error": "foreground input required"] }
+    guard focusApp(app) else { return ["error": "window focus unavailable"] }
     if kind == "hotkey" {
-        focusApp(req.app)
-        postHotkey(req.input ?? "")
+        guard postHotkey(req.input ?? "") else { return ["error": "unsupported hotkey"] }
         if lastSparse { Thread.sleep(forTimeInterval: 0.25) }
         return [:]
     }
-    if kind == "click", let el = cachedElements[loc] {
-        if AXUIElementPerformAction(el, kAXPressAction as CFString) == .success { return [:] }
-        if AXUIElementPerformAction(el, kAXConfirmAction as CFString) == .success { return [:] }
+    if kind == "type" && loc.isEmpty {
+        postType(req.input ?? "")
+        return [:]
     }
-    if kind == "type", let el = cachedElements[loc] {
-        if AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, (req.input ?? "") as CFTypeRef) == .success { return [:] }
-    }
-    if kind == "scroll" {
-        let savedCursor = CGEvent(source: nil)?.location
-        focusApp(req.app)
-        let p = pointFor(req) ?? CGPoint(x: lastWindowFrame.midX, y: lastWindowFrame.midY)
+    let center = CGPoint(x: lastWindowFrame.midX, y: lastWindowFrame.midY)
+    let target = kind == "scroll" && loc.isEmpty ? center : pointFor(loc, req.x, req.y)
+    guard let p = target, lastWindowFrame.contains(p) else { return ["error": "element unavailable"] }
+    let savedCursor = CGEvent(source: nil)?.location
+    defer { restoreCursor(savedCursor) }
+    if kind == "scroll" || kind == "hover" {
         CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
         Thread.sleep(forTimeInterval: 0.03)
+        if kind == "hover" { return [:] }
         let raw = req.delta_y ?? 5
         let dir: Int32 = raw >= 0 ? -1 : 1
         let mag = abs(raw)
@@ -621,22 +736,14 @@ func act(_ req: RequestIn) -> [String: String] {
             }
             Thread.sleep(forTimeInterval: 0.015)
         }
-        restoreCursor(savedCursor)
         Thread.sleep(forTimeInterval: lastSparse ? 0.25 : 0.10)
         return [:]
     }
     if kind == "drag" {
-        let savedCursor = CGEvent(source: nil)?.location
-        focusApp(req.app)
-        guard let from = pointFor(req) else {
-            restoreCursor(savedCursor)
-            return ["error": "no drag origin"]
+        let from = p
+        guard let to = pointFor(req.to_locator, req.to_x, req.to_y), lastWindowFrame.contains(to) else {
+            return ["error": "drag target unavailable"]
         }
-        let to: CGPoint = {
-            if let tl = req.to_locator, let f = cachedFrames[tl] { return CGPoint(x: f.midX, y: f.midY) }
-            if let pt = parsePt(req.to_locator) { return pt }
-            return CGPoint(x: lastWindowFrame.origin.x + (req.to_x ?? 0.5) * lastWindowFrame.width, y: lastWindowFrame.origin.y + (req.to_y ?? 0.5) * lastWindowFrame.height)
-        }()
         CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: from, mouseButton: .left)?.post(tap: .cghidEventTap)
         Thread.sleep(forTimeInterval: 0.03)
         CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: from, mouseButton: .left)?.post(tap: .cghidEventTap)
@@ -651,26 +758,18 @@ func act(_ req: RequestIn) -> [String: String] {
         Thread.sleep(forTimeInterval: 0.03)
         CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: to, mouseButton: .left)?.post(tap: .cghidEventTap)
         Thread.sleep(forTimeInterval: 0.02)
-        restoreCursor(savedCursor)
         Thread.sleep(forTimeInterval: lastSparse ? 0.25 : 0.12)
         return [:]
     }
-    let savedCursor = CGEvent(source: nil)?.location
-    focusApp(req.app)
-    guard let p = pointFor(req) else {
-        restoreCursor(savedCursor)
-        return ["error": "element not found: \(loc)"]
-    }
     if kind == "type" {
         postClick(p, kind: "click")
-        restoreCursor(savedCursor)
         Thread.sleep(forTimeInterval: 0.03)
-        postHotkey("cmd+a")
+        guard copyAttr(app, kAXFrontmostAttribute as CFString) as? Bool == true, windowCurrent(app),
+              postHotkey("cmd+a") else { return ["error": "text input lost focus"] }
         postType(req.input ?? "")
         return [:]
     }
     postClick(p, kind: kind)
-    restoreCursor(savedCursor)
     Thread.sleep(forTimeInterval: lastSparse ? 0.30 : 0.10)
     return [:]
 }

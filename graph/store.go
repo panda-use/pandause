@@ -4,10 +4,12 @@ import (
 	"cmp"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -31,6 +33,11 @@ type State struct {
 }
 
 type RecipeStep struct {
+	Frame       string  `json:"frame,omitempty"`
+	Masked      bool    `json:"masked,omitempty"`
+	Navigation  string  `json:"navigation,omitempty"`
+	Origin      string  `json:"origin,omitempty"`
+	Outcome     string  `json:"outcome,omitempty"`
 	App         string  `json:"app,omitempty"`
 	URL         string  `json:"url,omitempty"`
 	Action      string  `json:"action"`
@@ -68,9 +75,7 @@ type Stats struct {
 
 type Store struct {
 	db          *sql.DB
-	writes      chan func()
-	done        chan struct{}
-	closeOnce   sync.Once
+	stateWrite  sync.Mutex
 	mu          sync.RWMutex
 	dataVersion int64
 	byFP        map[string]State
@@ -107,7 +112,16 @@ CREATE TABLE IF NOT EXISTS transitions (
 );`
 
 func Open(path string) (*Store, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	err = f.Chmod(0600)
+	f.Close()
+	if err != nil {
 		return nil, err
 	}
 	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)")
@@ -120,39 +134,19 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{
-		db: db, writes: make(chan func()), done: make(chan struct{}),
+		db:   db,
 		byFP: map[string]State{}, byApp: map[string][]State{}, byID: map[int64]State{},
 	}
-	go func() {
-		for f := range s.writes {
-			f()
-		}
-		close(s.done)
-	}()
 	s.reloadCache()
 	return s, nil
 }
 
-func (s *Store) Close() {
-	s.closeOnce.Do(func() {
-		close(s.writes)
-		<-s.done
-		s.db.Close()
-	})
-}
-
-func (s *Store) write(f func()) {
-	done := make(chan struct{})
-	s.writes <- func() { f(); close(done) }
-	<-done
-}
+func (s *Store) Close() { s.db.Close() }
 
 func (s *Store) exec(query string, args ...any) {
-	s.write(func() {
-		if _, err := s.db.Exec(query, args...); err != nil {
-			slog.Error("db exec", "err", err)
-		}
-	})
+	if _, err := s.db.Exec(query, args...); err != nil {
+		slog.Error("db exec", "err", err)
+	}
 }
 
 func (s *Store) syncCache() {
@@ -206,14 +200,11 @@ func (s *Store) StateByID(id int64) (State, bool) {
 }
 
 func stateSim(aAnchors []string, aDHash string, b State) float64 {
-	if len(aAnchors) >= 3 && len(b.Anchors) >= 3 {
+	if len(aAnchors) > 0 || len(b.Anchors) > 0 {
 		return Jaccard(aAnchors, b.Anchors)
 	}
 	if aDHash != "" && b.DHash != "" {
 		return HammingSim(aDHash, b.DHash)
-	}
-	if len(aAnchors) > 0 && len(b.Anchors) > 0 {
-		return Jaccard(aAnchors, b.Anchors)
 	}
 	return 0
 }
@@ -232,26 +223,55 @@ func (s *Store) StateSim(live State, targetID int64) float64 {
 	return stateSim(live.Anchors, live.DHash, target)
 }
 
+func signature(screen driver.Screen) ([]string, string, string) {
+	anchors := Anchors(screen.Elements)
+	dhash := screen.DHash
+	if dhash == "" {
+		dhash = DHash(screen.ImagePNG)
+	}
+	key := strings.Join(anchors, "\n")
+	if len(anchors) == 0 || screen.Canvas {
+		key += "|" + strconv.FormatBool(screen.Canvas) + "|" + dhash
+		if len(anchors) == 0 {
+			key += "|" + strings.Join(screen.Text, "\n")
+		}
+	}
+	return anchors, Digest(Origin(screen.URL) + "|" + strconv.FormatBool(screen.Overlay) + "|" + key), dhash
+}
+
 func (s *Store) Match(app string, screen driver.Screen) (State, float64, bool) {
+	anchors, fp, dhash := signature(screen)
+	return s.match(app, screen, anchors, fp, dhash)
+}
+
+func (s *Store) match(app string, screen driver.Screen, anchors []string, fp, dhash string) (State, float64, bool) {
 	s.syncCache()
-	anchors, fp, dhash := Anchors(screen.Elements), Fingerprint(screen.Elements), DHash(screen.ImagePNG)
 	s.mu.RLock()
-	if len(anchors) > 0 {
+	if len(anchors) > 0 || dhash != "" {
 		if exact, ok := s.byFP[app+"|"+fp]; ok {
 			s.mu.RUnlock()
 			return exact, 1.0, true
 		}
 	}
+	if screen.URL != "" && len(anchors) == 0 {
+		s.mu.RUnlock()
+		return State{}, 0, false
+	}
 	candidates := slices.Clone(s.byApp[app])
 	s.mu.RUnlock()
 
+	name := cmp.Or(Origin(screen.URL), app)
 	var best State
 	bestSim := 0.0
 	for _, st := range candidates {
-		if st.Overlay != screen.Overlay {
+		if st.Overlay != screen.Overlay || st.Name != name {
 			continue
 		}
-		if sim := stateSim(anchors, dhash, st); sim > bestSim {
+		sim := stateSim(anchors, dhash, st)
+		if screen.Canvas && len(anchors) > 0 && dhash != "" && st.DHash != "" {
+			sim = min(sim, HammingSim(dhash, st.DHash))
+		}
+		if sim > bestSim {
 			best, bestSim = st, sim
 		}
 	}
@@ -285,31 +305,32 @@ func Jaccard(a, b []string) float64 {
 	return 0
 }
 
-func (s *Store) PutState(app string, screen driver.Screen) (State, error) {
-	anchors, fp, dhash := Anchors(screen.Elements), Fingerprint(screen.Elements), DHash(screen.ImagePNG)
-	if len(anchors) == 0 && dhash != "" {
-		fp = "v:" + dhash
+func (s *Store) Observe(app string, screen driver.Screen) (State, float64, error) {
+	anchors, fp, dhash := signature(screen)
+	matched, sim, ok := s.match(app, screen, anchors, fp, dhash)
+	if ok && sim >= DeterministicSim {
+		return matched, sim, nil
 	}
-	name := cmp.Or(SanitizeURL(screen.URL), app)
+
+	name := cmp.Or(Origin(screen.URL), app)
 	anchorsJSON, _ := json.Marshal(anchors)
 	overlayInt := 0
 	if screen.Overlay {
 		overlayInt = 1
 	}
 	st := State{App: app, Fingerprint: fp, DHash: dhash, Overlay: screen.Overlay, Name: name, Anchors: anchors}
-	var err error
-	s.write(func() {
-		err = s.db.QueryRow(`INSERT INTO states (app, fingerprint, dhash, overlay, name, anchors)
+	s.stateWrite.Lock()
+	defer s.stateWrite.Unlock()
+	err := s.db.QueryRow(`INSERT INTO states (app, fingerprint, dhash, overlay, name, anchors)
 			VALUES (?, ?, ?, ?, ?, ?)
 			ON CONFLICT (app, fingerprint) DO UPDATE SET
 				dhash = CASE WHEN excluded.dhash != '' THEN excluded.dhash ELSE states.dhash END,
 				name = CASE WHEN excluded.name != '' THEN excluded.name ELSE states.name END,
 				visits = states.visits + 1, updated_at = CURRENT_TIMESTAMP
 			RETURNING id`,
-			st.App, st.Fingerprint, st.DHash, overlayInt, st.Name, string(anchorsJSON)).Scan(&st.ID)
-	})
+		st.App, st.Fingerprint, st.DHash, overlayInt, st.Name, string(anchorsJSON)).Scan(&st.ID)
 	if err != nil {
-		return st, err
+		return st, sim, err
 	}
 	s.mu.Lock()
 	s.byFP[st.App+"|"+st.Fingerprint] = st
@@ -321,7 +342,7 @@ func (s *Store) PutState(app string, screen driver.Screen) (State, error) {
 		s.byApp[st.App] = append(list, st)
 	}
 	s.mu.Unlock()
-	return st, nil
+	return st, sim, nil
 }
 
 func (s *Store) GetRecipe(app, goal string) (Recipe, bool) {
@@ -329,7 +350,7 @@ func (s *Store) GetRecipe(app, goal string) (Recipe, bool) {
 	var raw string
 	err := s.db.QueryRow("SELECT app, goal, steps, success_count, failure_count FROM recipes WHERE app = ? AND goal = ?", app, SanitizeGoal(goal)).
 		Scan(&rec.App, &rec.Goal, &raw, &rec.Success, &rec.Failure)
-	if err != nil || json.Unmarshal([]byte(raw), &rec.Steps) != nil || len(rec.Steps) == 0 {
+	if err != nil || rec.Failure > 0 || json.Unmarshal([]byte(raw), &rec.Steps) != nil || len(rec.Steps) == 0 {
 		return Recipe{}, false
 	}
 	return rec, true
@@ -347,18 +368,19 @@ func (s *Store) PutRecipe(app, goal string, steps []RecipeStep, params map[strin
 			clean = append(clean, cs)
 		}
 	}
+	if len(clean) == 0 {
+		return nil, errors.New("no recorded actions to learn")
+	}
 	raw, err := json.Marshal(clean)
 	if err != nil {
 		return nil, err
 	}
-	s.write(func() {
-		_, err = s.db.Exec(`INSERT INTO recipes (app, goal, steps, success_count, failure_count)
+	_, err = s.db.Exec(`INSERT INTO recipes (app, goal, steps, success_count, failure_count)
 			VALUES (?, ?, ?, 1, 0)
 			ON CONFLICT (app, goal) DO UPDATE SET
 				steps = excluded.steps, success_count = recipes.success_count + 1,
 				failure_count = 0, updated_at = CURRENT_TIMESTAMP`,
-			app, SanitizeGoal(goal), string(raw))
-	})
+		app, SanitizeGoal(goal), string(raw))
 	return clean, err
 }
 
@@ -399,10 +421,72 @@ func (s *Store) Dismiss(app string, stateID int64) (RecipeStep, bool) {
 	return step, true
 }
 
-func (s *Store) FailDismiss(app string, stateID int64) {
-	if stateID != 0 {
-		s.exec("UPDATE dismisses SET failure_count = failure_count + 1, updated_at = CURRENT_TIMESTAMP WHERE app = ? AND state_id = ?", app, stateID)
+func (s *Store) RecordLinks(app string, steps []RecipeStep, success bool) {
+	for _, st := range steps {
+		if st.Navigation == "" || st.StateID == 0 || st.NextStateID == 0 || st.StateID == st.NextStateID || st.App != "" {
+			continue
+		}
+		raw, _ := json.Marshal(st)
+		if success {
+			s.exec(`INSERT INTO transitions(app,from_state,to_state,step) VALUES(?,?,?,?)
+ ON CONFLICT(app,from_state,to_state,step) DO UPDATE SET success_count=success_count+1,failure_count=0`, app, st.StateID, st.NextStateID, string(raw))
+		} else {
+			s.exec("UPDATE transitions SET failure_count=failure_count+1 WHERE app=? AND step=?", app, string(raw))
+		}
 	}
+}
+
+func (s *Store) Route(app string, from, to int64) []RecipeStep {
+	rows, err := s.db.Query("SELECT step,success_count FROM transitions WHERE app=? AND failure_count=0 ORDER BY id", app)
+	if err != nil {
+		slog.Warn("load routes", "err", err)
+		return nil
+	}
+	defer rows.Close()
+	type edge struct {
+		step RecipeStep
+		cost float64
+	}
+	edges := map[int64][]edge{}
+	for rows.Next() {
+		var raw string
+		var count int
+		var st RecipeStep
+		if rows.Scan(&raw, &count) == nil && json.Unmarshal([]byte(raw), &st) == nil && st.Navigation != "" && count > 0 {
+			edges[st.StateID] = append(edges[st.StateID], edge{st, 1 + 1/float64(count)})
+		}
+	}
+	distance := map[int64]float64{from: 0}
+	via := map[int64]RecipeStep{}
+	visited := map[int64]bool{}
+	for {
+		var id int64
+		for node, cost := range distance {
+			if !visited[node] && (id == 0 || cost < distance[id] || (cost == distance[id] && node < id)) {
+				id = node
+			}
+		}
+		if id == 0 {
+			return nil
+		}
+		if id == to {
+			break
+		}
+		visited[id] = true
+		for _, e := range edges[id] {
+			next, cost := e.step.NextStateID, distance[id]+e.cost
+			if old, ok := distance[next]; !ok || cost < old {
+				distance[next], via[next] = cost, e.step
+			}
+		}
+	}
+	var path []RecipeStep
+	for to != from {
+		path = append(path, via[to])
+		to = via[to].StateID
+	}
+	slices.Reverse(path)
+	return path
 }
 
 func (s *Store) Stats(app string) []Stats {
@@ -450,15 +534,22 @@ func (s *Store) Stats(app string) []Stats {
 	return out
 }
 
-func (s *Store) Reset(app string) {
-	s.write(func() {
-		for _, tbl := range []string{"recipes", "transitions", "dismisses", "states"} {
-			if app == "" {
-				_, _ = s.db.Exec("DELETE FROM " + tbl)
-			} else {
-				_, _ = s.db.Exec("DELETE FROM "+tbl+" WHERE app = ?", app)
-			}
+func (s *Store) Reset(app string) error {
+	s.stateWrite.Lock()
+	defer s.stateWrite.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, tbl := range []string{"recipes", "transitions", "dismisses", "states"} {
+		if _, err = tx.Exec("DELETE FROM "+tbl+" WHERE ?='' OR app=?", app, app); err != nil {
+			return err
 		}
-	})
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
 	s.reloadCache()
+	return nil
 }

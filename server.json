@@ -18,15 +18,27 @@
       },
       "environmentVariables": [
         {
+          "name": "PANDAUSE_DECIDER",
+          "description": "Optional remote decision provider (baseten, google, openai). Defaults to none.",
+          "isRequired": false,
+          "format": "string"
+        },
+        {
+          "name": "PANDAUSE_DECIDER_IMAGES",
+          "description": "Set to 1 to share screenshots with the selected provider. Off by default.",
+          "isRequired": false,
+          "format": "string"
+        },
+        {
           "name": "BASETEN_API_KEY",
-          "description": "Baseten API key for default Layer 2 Bison decision model.",
+          "description": "Baseten API key for the Bison decision model.",
           "isRequired": false,
           "isSecret": true,
           "format": "string"
         },
         {
           "name": "GEMINI_API_KEY",
-          "description": "Google Gemini API key for Layer 2 decision model and visual UI parser.",
+          "description": "Google Gemini API key for the decision model.",
           "isRequired": false,
           "isSecret": true,
           "format": "string"

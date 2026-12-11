@@ -56,12 +56,12 @@ type cuaWindow struct {
 }
 
 type cuaElement struct {
-	Index                                       int    `json:"element_index"`
-	Token                                       string `json:"element_token"`
-	ParentIndex                                 *int   `json:"parent_index"`
-	Role, Label, Title, Identifier, Value, Help string
-	Actions                                     []string
-	Frame                                       struct{ X, Y, W, H float64 }
+	Index                                                int    `json:"element_index"`
+	Token                                                string `json:"element_token"`
+	ParentIndex                                          *int   `json:"parent_index"`
+	Role, Subrole, Label, Title, Identifier, Value, Help string
+	Actions                                              []string
+	Frame                                                struct{ X, Y, W, H float64 }
 }
 
 type cuaWindowState struct {
@@ -82,9 +82,11 @@ type cuaWindowState struct {
 }
 
 type cuaTarget struct {
-	token, role string
-	rect        Rect
-	winID       int64
+	token, role  string
+	rect         Rect
+	winID        int64
+	bounds       cuaBounds
+	shotW, shotH float64
 }
 
 type cuaDriver struct {
@@ -94,7 +96,6 @@ type cuaDriver struct {
 	props                   map[string]bool
 	mu                      sync.Mutex
 	targets                 map[string]cuaTarget
-	values                  map[string]string
 	pid, winID              int64
 	winBounds               cuaBounds
 	shotW, shotH, deskScale float64
@@ -125,7 +126,7 @@ func OpenCua(ctx context.Context, app string) (Driver, error) {
 	if cmd == nil {
 		return nil, errors.New("cua-driver not found")
 	}
-	client := mcp.NewClient(&mcp.Implementation{Name: "pandause", Version: "1.0.0"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "pandause", Version: Version}, nil)
 	session, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
 	if err != nil {
 		return nil, err
@@ -143,16 +144,29 @@ func OpenCua(ctx context.Context, app string) (Driver, error) {
 	}
 	return &cuaDriver{
 		app: app, session: session, tools: tools, props: props,
-		targets: map[string]cuaTarget{}, values: map[string]string{},
+		targets: map[string]cuaTarget{},
 	}, nil
 }
 
 func (c *cuaDriver) callTool(ctx context.Context, name string, args map[string]any) (*mcp.CallToolResult, error) {
-	res, err := c.session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
-	if err == nil && res.IsError {
-		err = errors.New(toolResultText(res))
+	if cuaBackground() && c.props[name+".delivery_mode"] {
+		args["delivery_mode"] = "background"
 	}
-	return res, err
+	res, err := c.session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		return nil, err
+	}
+	if res.IsError {
+		return nil, fmt.Errorf("cua %s failed", name)
+	}
+	if name != "list_windows" && !strings.HasPrefix(name, "get_") {
+		var status struct{ Effect, Code string }
+		_ = decodeStructured(res, &status)
+		if status.Effect == "refused" || status.Code == "background_unavailable" {
+			return nil, fmt.Errorf("cua %s refused", name)
+		}
+	}
+	return res, nil
 }
 
 func toolResultText(res *mcp.CallToolResult) string {
@@ -267,7 +281,8 @@ func (c *cuaDriver) resolveWindowsLocked(ctx context.Context) (cuaWindow, []cuaW
 			return nil, err
 		}
 		var p struct{ Windows []cuaWindow }
-		return p.Windows, decodeStructured(res, &p)
+		err = decodeStructured(res, &p)
+		return p.Windows, err
 	}
 	var wins []cuaWindow
 	if c.pid != 0 && c.props["list_windows.pid"] {
@@ -318,7 +333,11 @@ func (c *cuaDriver) getWindowState(ctx context.Context, pid, wid int64, wantImag
 		return nil, cuaWindowState{}, err
 	}
 	var st cuaWindowState
-	return res, st, decodeStructured(res, &st)
+	err = decodeStructured(res, &st)
+	if (st.PID != 0 && st.PID != pid) || (st.WindowID != 0 && st.WindowID != wid) {
+		return nil, cuaWindowState{}, errors.New("cua window changed")
+	}
+	return res, st, err
 }
 
 func (c *cuaDriver) desktopCropPNG(ctx context.Context, wb cuaBounds) []byte {
@@ -368,11 +387,10 @@ func (c *cuaDriver) desktopCropPNG(ctx context.Context, wb cuaBounds) []byte {
 	if (meta.ScreenWidth > 0 || meta.ScreenshotScale > 0) && scaleX > 0.5 {
 		c.deskScale = scaleX
 	}
-	const pad = 24.0
-	x0 := max(b.Min.X, b.Min.X+int((wb.X-pad)*scaleX))
-	y0 := max(b.Min.Y, b.Min.Y+int((wb.Y-pad)*scaleY))
-	x1 := min(b.Max.X, b.Min.X+int((wb.X+wb.Width+pad)*scaleX))
-	y1 := min(b.Max.Y, b.Min.Y+int((wb.Y+wb.Height+pad)*scaleY))
+	x0 := max(b.Min.X, b.Min.X+int(wb.X*scaleX))
+	y0 := max(b.Min.Y, b.Min.Y+int(wb.Y*scaleY))
+	x1 := min(b.Max.X, b.Min.X+int((wb.X+wb.Width)*scaleX))
+	y1 := min(b.Max.Y, b.Min.Y+int((wb.Y+wb.Height)*scaleY))
 	if x1 <= x0 || y1 <= y0 {
 		return nil
 	}
@@ -477,12 +495,19 @@ func (c *cuaDriver) appendStateLocked(s *Screen, st cuaWindowState, wb cuaBounds
 		if el.Frame.W > 0 && el.Frame.H > 0 {
 			r = Rect{X: (el.Frame.X - wb.X) / wb.Width, Y: (el.Frame.Y - wb.Y) / wb.Height, W: el.Frame.W / wb.Width, H: el.Frame.H / wb.Height}
 		}
-		c.targets[loc] = cuaTarget{token: tok, role: role, rect: r, winID: st.WindowID}
-		c.values[loc] = strings.TrimSpace(el.Value)
+		c.targets[loc] = cuaTarget{token: tok, role: role, rect: r, winID: st.WindowID, bounds: wb, shotW: st.ScreenshotWidth, shotH: st.ScreenshotHeight}
+		if el.Subrole == "AXSecureTextField" || role == "securetextfield" || strings.Contains(role, "password") {
+			el.Value = "sensitive"
+		} else if cuaIsTextRole(role) && el.Value != "" {
+			el.Value = "filled"
+		}
 		s.Elements = append(s.Elements, Element{Role: role, Label: label, Locator: loc, Value: el.Value, Actions: el.Actions, Bounds: r})
 	})
 	for _, obs := range st.Observations {
-		addText(firstNonEmpty(obs.Value, obs.Label), cuaIsTooltip(cuaRole(obs.Role)))
+		role := cuaRole(obs.Role)
+		if !cuaIsTextRole(role) && !strings.Contains(role, "password") && role != "securetextfield" {
+			addText(firstNonEmpty(obs.Value, obs.Label), cuaIsTooltip(role))
+		}
 	}
 	for raw := range strings.SplitSeq(st.TreeMarkdown, "\n") {
 		if strings.Contains(raw, "AXMenuBar") {
@@ -502,6 +527,7 @@ func (c *cuaDriver) appendStateLocked(s *Screen, st cuaWindowState, wb cuaBounds
 func (c *cuaDriver) Observe(ctx context.Context, wantImage bool) (Screen, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	clear(c.targets)
 	mainWin, extras, err := c.resolveWindowsLocked(ctx)
 	if err != nil {
 		return Screen{}, err
@@ -555,7 +581,7 @@ func (c *cuaDriver) Observe(ctx context.Context, wantImage bool) (Screen, error)
 			if wantImage && !useDesktop {
 				s.ImagePNG = extractPNG(res, st.ScreenshotPNGB64)
 			}
-			c.targets, c.values = map[string]cuaTarget{}, map[string]string{}
+			s.Window = fmt.Sprint(st.WindowID)
 		}
 		if c.appendStateLocked(&s, st, w.Bounds, seenLoc, seenText) {
 			hasTooltip = true
@@ -573,12 +599,9 @@ func (c *cuaDriver) Observe(ctx context.Context, wantImage bool) (Screen, error)
 }
 
 func (c *cuaDriver) selectPopupOption(ctx context.Context, pid, wid int64, token, want string) error {
-	wantLow := strings.ToLower(strings.TrimSpace(want))
-	isHash := strings.HasPrefix(wantLow, "opth:")
-	if !isHash {
-		if _, err := c.callTool(ctx, "set_value", map[string]any{"pid": pid, "window_id": wid, "element_token": token, "value": want}); err == nil {
-			return nil
-		}
+	if c.tools["set_value"] && !strings.HasPrefix(want, "opth:") {
+		_, err := c.callTool(ctx, "set_value", map[string]any{"pid": pid, "window_id": wid, "element_token": token, "value": want})
+		return err
 	}
 	if _, err := c.callTool(ctx, "click", map[string]any{"pid": pid, "window_id": wid, "element_token": token, "action": "press"}); err != nil {
 		return err
@@ -587,33 +610,36 @@ func (c *cuaDriver) selectPopupOption(ctx context.Context, pid, wid int64, token
 	if err != nil {
 		return err
 	}
-	var exact, partial string
+	var matches []string
 	walkCuaElements(st, func(el cuaElement, tok string) {
 		if cuaRole(el.Role) != "menuitem" {
 			return
 		}
 		lbl := firstNonEmpty(el.Label, el.Title)
-		if optionMatches(lbl, want) && exact == "" {
-			exact = tok
-		} else if !isHash && wantLow != "" && strings.Contains(strings.ToLower(lbl), wantLow) && partial == "" {
-			partial = tok
+		if optionMatches(lbl, want) {
+			matches = append(matches, tok)
 		}
 	})
-	pick := firstNonEmpty(exact, partial)
-	if pick == "" {
+	if len(matches) != 1 || matches[0] == "" {
 		_, _ = c.callTool(ctx, "press_key", map[string]any{"pid": pid, "window_id": wid, "key": "escape"})
-		return fmt.Errorf("popup option %q not found", want)
+		return errors.New("expected one matching popup option")
 	}
-	_, err = c.callTool(ctx, "click", map[string]any{"pid": pid, "window_id": wid, "element_token": pick, "action": "press"})
+	_, err = c.callTool(ctx, "click", map[string]any{"pid": pid, "window_id": wid, "element_token": matches[0], "action": "press"})
 	return err
 }
 
 func (c *cuaDriver) Act(ctx context.Context, a Action) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.hovered = false
 	call := func(name string, args map[string]any) error {
 		_, err := c.callTool(ctx, name, args)
 		return err
 	}
 	if a.Kind == "open" {
+		if cuaBackground() {
+			return errors.New("cua launch requires foreground mode")
+		}
 		key := "name"
 		if strings.Contains(a.Input, ".") && (len(c.props) == 0 || c.props["launch_app.bundle_id"]) {
 			key = "bundle_id"
@@ -621,33 +647,25 @@ func (c *cuaDriver) Act(ctx context.Context, a Action) error {
 			key = "app"
 		}
 		err := call("launch_app", map[string]any{key: a.Input})
-		c.mu.Lock()
-		c.pid, c.winID, c.hovered = 0, 0, false
-		c.mu.Unlock()
+		c.pid, c.winID = 0, 0
+		clear(c.targets)
 		return err
-	}
-	c.mu.Lock()
-	c.hovered = false
-	val := c.values[a.Locator]
-	if (a.Kind == "select" && optionMatches(val, a.Input)) || (a.Kind == "type" && a.Input != "" && val == a.Input) {
-		c.mu.Unlock()
-		return nil
 	}
 	if c.pid == 0 || c.winID == 0 {
 		if _, _, err := c.resolveWindowsLocked(ctx); err != nil {
-			c.mu.Unlock()
 			return err
 		}
 	}
 	pid, wid := c.pid, c.winID
-	tgt, hasTgt := c.targets[a.Locator]
-	if tgt.winID != 0 {
-		wid = tgt.winID
-	}
+	tgt := c.targets[a.Locator]
 	wb, sw, sh, ds := c.winBounds, c.shotW, c.shotH, c.deskScale
-	nx, ny, hasPt := resolveNormRect(c.targets[a.Locator].rect, a.Locator, a.X, a.Y)
-	tnx, tny, hasTo := resolveNormRect(c.targets[a.ToLocator].rect, a.ToLocator, a.ToX, a.ToY)
-	c.mu.Unlock()
+	if tgt.winID != 0 && tgt.winID != wid {
+		wid = tgt.winID
+		wb, sw, sh = tgt.bounds, tgt.shotW, tgt.shotH
+	}
+	dest := c.targets[a.ToLocator]
+	nx, ny, hasPt := resolveNormRect(tgt.rect, a.Locator, a.X, a.Y)
+	tnx, tny, hasTo := resolveNormRect(dest.rect, a.ToLocator, a.ToX, a.ToY)
 	if !wb.valid() {
 		wb.Width, wb.Height = 1280, 800
 	}
@@ -662,29 +680,27 @@ func (c *cuaDriver) Act(ctx context.Context, a Action) error {
 			args["x"], args["y"] = nx*sw, ny*sh
 		}
 	}
-	bgText := cuaBackground() && a.Locator != "" && hasTgt && cuaIsTextRole(tgt.role)
 	switch a.Kind {
 	case "click", "double_click", "right_click":
+		if tgt.token == "" && !hasPt {
+			return errors.New("cua click requires target element or coordinates")
+		}
 		addTarget()
 		return call(a.Kind, args)
 	case "triple_click":
-		if bgText {
-			return nil
-		}
-		if !hasPt {
-			return errors.New("cua triple_click requires target element or coordinates")
+		if !hasPt || !c.props["click.count"] {
+			return errors.New("cua triple_click requires a point and click count support")
 		}
 		args["x"], args["y"], args["count"] = nx*sw, ny*sh, 3
 		return call("click", args)
 	case "select":
-		if tgt.token != "" {
-			return c.selectPopupOption(ctx, pid, wid, tgt.token, a.Input)
+		if tgt.token == "" || a.Input == "" {
+			return errors.New("cua select requires an element token and option")
 		}
-		addTarget()
-		return call("click", args)
+		return c.selectPopupOption(ctx, pid, wid, tgt.token, a.Input)
 	case "type":
-		if tgt.token != "" && cuaIsTextRole(tgt.role) && call("set_value", map[string]any{"pid": pid, "window_id": wid, "element_token": tgt.token, "value": a.Input}) == nil {
-			return nil
+		if c.tools["set_value"] && tgt.token != "" && cuaIsTextRole(tgt.role) {
+			return call("set_value", map[string]any{"pid": pid, "window_id": wid, "element_token": tgt.token, "value": a.Input})
 		}
 		addTarget()
 		args["text"] = a.Input
@@ -699,10 +715,7 @@ func (c *cuaDriver) Act(ctx context.Context, a Action) error {
 		if len(keys) == 0 {
 			return errors.New("cua hotkey requires keys")
 		}
-		if bgText && len(keys) == 2 && (keys[0] == "ctrl" || keys[0] == "cmd") && keys[1] == "a" {
-			return nil
-		}
-		if tgt.token != "" {
+		if tgt.token != "" && len(keys) == 1 {
 			args["element_token"] = tgt.token
 		}
 		if len(keys) == 1 {
@@ -726,21 +739,16 @@ func (c *cuaDriver) Act(ctx context.Context, a Action) error {
 		args["direction"], args["amount"], args["by"] = dir, min(50, amt), "line"
 		return call("scroll", args)
 	case "drag":
+		if dest.winID != 0 && dest.winID != wid {
+			return errors.New("cua cross-window drag unsupported")
+		}
 		if !hasPt || !hasTo {
 			return errors.New("cua drag requires start and end points")
 		}
 		args["from_x"], args["from_y"], args["to_x"], args["to_y"] = nx*sw, ny*sh, tnx*sw, tny*sh
-		res, err := c.callTool(ctx, "drag", args)
-		if err == nil && !strings.Contains(toolResultText(res), "background_unavailable") {
-			return nil
+		if !cuaBackground() && c.props["drag.delivery_mode"] {
+			args["delivery_mode"] = "foreground"
 		}
-		if cuaBackground() {
-			if err != nil {
-				return err
-			}
-			return errors.New(toolResultText(res))
-		}
-		args["delivery_mode"] = "foreground"
 		return call("drag", args)
 	case "hover":
 		if !hasPt {
@@ -754,7 +762,7 @@ func (c *cuaDriver) Act(ctx context.Context, a Action) error {
 					"x":      nx * sw, "y": ny * sh,
 				})
 			}
-			return call("move_cursor", map[string]any{"x": sx, "y": sy})
+			return errors.New("cua background hover requires window targeting")
 		}
 		if len(c.tools) == 0 || c.tools["bring_to_front"] {
 			_ = call("bring_to_front", map[string]any{"pid": pid, "window_id": wid})
@@ -787,9 +795,7 @@ func (c *cuaDriver) Act(ctx context.Context, a Action) error {
 		if err := sleepCtx(ctx, dwell); err != nil {
 			return err
 		}
-		c.mu.Lock()
 		c.hovered = true
-		c.mu.Unlock()
 		return nil
 	default:
 		return fmt.Errorf("unsupported cua action %q", a.Kind)

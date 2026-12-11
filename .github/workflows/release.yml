@@ -1,6 +1,7 @@
 name: Release
 
 on:
+  pull_request:
   push:
     tags:
       - "v*"
@@ -19,12 +20,33 @@ on:
 env:
   TAG: ${{ inputs.tag || github.ref_name }}
 
+permissions:
+  contents: read
+
 jobs:
-  build-macos:
+  verify:
     if: ${{ !inputs.registry_only }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+      - run: swiftc -typecheck driver/macos.swift
+      - run: node --check scripts/pack-npm.mjs && node --check npm/pandause/bin/cli.js
+
+  build-macos:
+    needs: verify
+    if: github.event_name != 'pull_request' && !inputs.registry_only
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -44,10 +66,13 @@ jobs:
           path: dist
 
   build-cross:
-    if: ${{ !inputs.registry_only }}
+    needs: verify
+    if: github.event_name != 'pull_request' && !inputs.registry_only
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -68,13 +93,15 @@ jobs:
 
   publish:
     needs: [build-macos, build-cross]
-    if: ${{ !failure() && !cancelled() }}
+    if: ${{ github.event_name != 'pull_request' && !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
       id-token: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
       - uses: actions/download-artifact@v8
         if: ${{ !inputs.registry_only }}
         with:
@@ -87,24 +114,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           (cd dist/archives && sha256sum * > checksums.txt)
-          gh release create "${TAG}" dist/archives/* --title "${TAG}" --generate-notes
+          gh release create "${TAG}" dist/archives/* --verify-tag --title "${TAG}" --generate-notes
       - uses: actions/setup-node@v7
         if: ${{ !inputs.registry_only }}
         with:
-          node-version: "24"
+          node-version: "lts/*"
       - name: Publish @pandause/pandause
         if: ${{ !inputs.registry_only }}
         run: |
           VERSION="${TAG#v}"
-          node scripts/pack-npm.mjs --version "${VERSION}" --dist dist --repo "${GITHUB_REPOSITORY}" --update-server-json --publish
+          node scripts/pack-npm.mjs --version "${VERSION}" --dist dist --repo "${GITHUB_REPOSITORY}" --publish
       - name: Publish to MCP Registry
         continue-on-error: ${{ !inputs.registry_only }}
         run: |
           VERSION="${TAG#v}"
-          for i in $(seq 1 24); do
-            curl -fsSL "https://registry.npmjs.org/@pandause%2Fpandause/${VERSION}" >/dev/null 2>&1 && break
-            sleep 5
-          done
+          jq --arg version "$VERSION" '.version = $version | (.packages[] | select(.registryType == "npm").version) = $version' server.json > server.tmp
+          mv server.tmp server.json
+          curl --retry 23 --retry-delay 5 --retry-all-errors -fsSL "https://registry.npmjs.org/@pandause%2Fpandause/${VERSION}" >/dev/null
           curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar xz mcp-publisher
           ./mcp-publisher login github-oidc
           ./mcp-publisher publish

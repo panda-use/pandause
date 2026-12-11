@@ -15,6 +15,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -140,7 +141,8 @@ func (d *osworldDriver) fetchAccessibility(ctx context.Context) (string, error) 
 	var payload struct {
 		AT string `json:"AT"`
 	}
-	return payload.AT, json.Unmarshal(raw, &payload)
+	err = json.Unmarshal(raw, &payload)
+	return payload.AT, err
 }
 
 func (d *osworldDriver) canvasScreen(img []byte) Screen {
@@ -263,7 +265,7 @@ func (d *osworldDriver) resolvePoint(loc string, nx, ny float64) (int, int, bool
 	r, w, h := d.rects[loc], d.w, d.h
 	d.mu.Unlock()
 	px, py, ok := resolveNormRect(r, loc, nx, ny)
-	if !ok {
+	if !ok || !(px >= 0 && px <= 1 && py >= 0 && py <= 1) {
 		return 0, 0, false
 	}
 	return max(0, min(int(w)-1, int(px*w))), max(0, min(int(h)-1, int(py*h))), true
@@ -297,10 +299,10 @@ func (d *osworldDriver) actionScript(a Action) (string, error) {
 		if !hasPt {
 			return "", errors.New("osworld select requires target element or coordinates")
 		}
-		if strings.TrimSpace(a.Input) != "" {
-			return "", nil
+		if strings.TrimSpace(a.Input) == "" {
+			return "", errors.New("osworld select requires an option")
 		}
-		return fmt.Sprintf("pyautogui.click(%d,%d)\n", px, py), nil
+		return "", nil
 	case "wait":
 		sec := 1.0
 		if v, err := strconv.ParseFloat(strings.TrimSpace(a.Input), 64); err == nil && v > 0 {
@@ -332,7 +334,7 @@ func (d *osworldDriver) actionScript(a Action) (string, error) {
 		}
 		fmt.Fprintf(&b, "   if %s: pyautogui.write(f,interval=0.005)\n", cond)
 		b.WriteString("   else:\n")
-		b.WriteString("    subprocess.run(['xclip','-selection','clipboard'],input=f.encode(),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)\n")
+		b.WriteString("    subprocess.run(['xclip','-selection','clipboard'],input=f.encode(),check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)\n")
 		b.WriteString("    pyautogui.hotkey('ctrl','v')\n")
 		b.WriteString("    time.sleep(0.05)\n")
 		b.WriteString("  if j<len(fields)-1: pyautogui.press('tab')\n")
@@ -345,10 +347,7 @@ func (d *osworldDriver) actionScript(a Action) (string, error) {
 		}
 		raw, _ := json.Marshal(keys)
 		b64 := base64.StdEncoding.EncodeToString(raw)
-		if len(keys) == 1 {
-			return fmt.Sprintf("pyautogui.press(json.loads(base64.b64decode(%q))[0])\n", b64), nil
-		}
-		return fmt.Sprintf("pyautogui.hotkey(*json.loads(base64.b64decode(%q)))\n", b64), nil
+		return fmt.Sprintf("keys=json.loads(base64.b64decode(%q))\nif any(k not in pyautogui.KEYBOARD_KEYS for k in keys): raise ValueError('unsupported key')\npyautogui.hotkey(*keys)\n", b64), nil
 	case "scroll":
 		clicks := -a.DeltaY
 		if clicks > 20 || clicks < -20 {
@@ -384,7 +383,11 @@ func (d *osworldDriver) Act(ctx context.Context, a Action) error {
 		return d.execPy(ctx, script)
 	}
 	if a.Kind == "open" {
-		return d.postJSON(ctx, "/setup/launch", map[string]any{"command": a.Input, "shell": true})
+		u, err := url.Parse(a.Input)
+		if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+			return errors.New("osworld open requires a web URL")
+		}
+		return d.execute(ctx, "xdg-open", a.Input)
 	}
 	px, py, _ := d.resolvePoint(a.Locator, a.X, a.Y)
 	return d.selectOption(ctx, px, py, strings.TrimSpace(a.Input))
@@ -441,21 +444,18 @@ func (d *osworldDriver) ActBatch(ctx context.Context, acts []Action) error {
 }
 
 func (d *osworldDriver) execPy(ctx context.Context, script string) error {
-	return d.postJSON(ctx, "/execute", map[string]any{
-		"command": []string{"python3", "-c", oswPyPref + script},
-		"shell":   false,
-	})
+	return d.execute(ctx, "python3", "-c", oswPyPref+script)
 }
 
 func (d *osworldDriver) selectOption(ctx context.Context, px, py int, want string) error {
+	if d.atSlow() {
+		return errors.New("osworld select requires accessibility")
+	}
 	if err := d.execPy(ctx, fmt.Sprintf("pyautogui.click(%d,%d)\n", px, py)); err != nil {
 		return err
 	}
 	if err := sleepCtx(ctx, 250*time.Millisecond); err != nil {
 		return err
-	}
-	if d.atSlow() {
-		return nil
 	}
 	atCtx, cancel := context.WithTimeout(ctx, oswATTimeout)
 	atXML, err := d.fetchAccessibility(atCtx)
@@ -465,11 +465,11 @@ func (d *osworldDriver) selectOption(ctx context.Context, px, py int, want strin
 		if ctx.Err() == nil && timedOut {
 			d.markATSlow()
 		}
-		slog.Warn("osworld select accessibility failed", "err", err)
-		return nil
+		return err
 	}
 	w, h := d.screenSize()
 	screen, _ := parseATSPI(atXML, w, h, d.app)
+	var match *Element
 	for _, el := range screen.Elements {
 		if el.Role != "menuitem" && el.Role != "listitem" && el.Role != "option" {
 			continue
@@ -477,12 +477,19 @@ func (d *osworldDriver) selectOption(ctx context.Context, px, py int, want strin
 		if el.Bounds.W <= 0 || el.Bounds.H <= 0 || !optionMatches(el.Label, want) {
 			continue
 		}
-		ox := max(0, min(int(w)-1, int((el.Bounds.X+el.Bounds.W/2)*w)))
-		oy := max(0, min(int(h)-1, int((el.Bounds.Y+el.Bounds.H/2)*h)))
-		return d.execPy(ctx, fmt.Sprintf("pyautogui.click(%d,%d)\ntime.sleep(0.25)\n", ox, oy))
+		if match != nil {
+			return errors.New("osworld select option ambiguous")
+		}
+		match = &el
 	}
-	slog.Warn("osworld select option not found", "want", want)
-	return nil
+	if match == nil {
+		return errors.New("osworld select option not found")
+	}
+	ox, oy, ok := d.resolvePoint("", match.Bounds.X+match.Bounds.W/2, match.Bounds.Y+match.Bounds.H/2)
+	if !ok {
+		return errors.New("osworld select option offscreen")
+	}
+	return d.execPy(ctx, fmt.Sprintf("pyautogui.click(%d,%d)\ntime.sleep(0.25)\n", ox, oy))
 }
 
 func fnv32Hex(s string) string {
@@ -507,9 +514,9 @@ func optionMatches(cur, want string) bool {
 	return strings.EqualFold(cur, want)
 }
 
-func (d *osworldDriver) postJSON(ctx context.Context, path string, body map[string]any) error {
-	raw, _ := json.Marshal(body)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.baseURL+path, bytes.NewReader(raw))
+func (d *osworldDriver) execute(ctx context.Context, command ...string) error {
+	raw, _ := json.Marshal(map[string]any{"command": command, "shell": false})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.baseURL+"/execute", bytes.NewReader(raw))
 	if err != nil {
 		return err
 	}
@@ -519,9 +526,21 @@ func (d *osworldDriver) postJSON(ctx context.Context, path string, body map[stri
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("osworld %s HTTP %d: %s", path, resp.StatusCode, strings.TrimSpace(string(msg)))
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("osworld execute HTTP %d", resp.StatusCode)
+	}
+	var result struct {
+		Status     string
+		ReturnCode *int
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return err
+	}
+	if result.Status != "success" || result.ReturnCode == nil {
+		return errors.New("osworld execute failed")
+	}
+	if *result.ReturnCode != 0 {
+		return fmt.Errorf("osworld command exited with code %d", *result.ReturnCode)
 	}
 	return nil
 }
@@ -677,12 +696,14 @@ func parseATSPI(xmlStr string, sw, sh float64, fallbackApp string) (Screen, oswM
 			appKey := strings.ToLower(strings.TrimSpace(cmp.Or(f.app, activeApp, fallbackApp, "desktop")))
 			loc := buildOSWLocator(appKey, role, f.name, r, locCount)
 			val := f.val
-			if (role == "checkbox" || role == "radio") && f.checked {
+			if f.tag == "password-text" {
+				val = "sensitive"
+			} else if (role == "checkbox" || role == "radio") && f.checked {
 				val = "checked"
+			} else if role == "textbox" && (val != "" || txt != "" && txt != label) {
+				val = "filled"
 			} else if f.selected && val == "" {
 				val = "selected"
-			} else if role == "textbox" && txt != "" && txt != label {
-				val = txt
 			}
 			actions := []string{"click"}
 			if role == "textbox" {
